@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 8 280 76" role="img" aria-labelledby="title">
+  <title id="title">Siri's Home Foods</title>
+  <circle cx="44" cy="46" r="34" fill="#273d30" stroke="#d8c18c" stroke-width="1.5"/>
+  <path d="M42 67c1-12 6-24 15-35" fill="none" stroke="#e6eadc" stroke-linecap="round" stroke-width="2.4"/>
+  <path d="M44 55c-8-1-13-5-14-13 8 0 13 4 15 10" fill="#d2dfc9"/>
+  <path d="M50 47c0-8 4-13 12-15 0 8-4 14-12 17" fill="#b9cda9"/>
+  <path d="m41 62 8-7" fill="none" stroke="#d8c18c" stroke-linecap="round" stroke-width="1.6"/>
+  <text x="94" y="52" fill="#f3f1e8" font-family="Palatino Linotype, Book Antiqua, Georgia, serif" font-size="45" font-weight="600" letter-spacing="-1.5">Siri&apos;s</text>
+  <path d="M97 68h16" stroke="#d8c18c" stroke-width="1.5"/>
+  <text x="120" y="72" fill="#d5ddcf" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="600" letter-spacing="3">HOME FOODS</text>
+</svg>

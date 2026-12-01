@@ -1,0 +1,15 @@
+{
+  "name": "siris-home-foods",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "setup": "npm install && cd shfui && npm install && cd ../shfapi && npm install",
+    "dev": "concurrently -k -n SHFAPI,SHFUI \"cd shfapi && npm run dev\" \"cd shfui && npm run dev\"",
+    "build": "cd shfui && npm run build",
+    "test": "cd shfapi && npm test",
+    "start:api": "cd shfapi && npm run start:prod"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

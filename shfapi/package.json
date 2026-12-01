@@ -1,0 +1,21 @@
+{
+  "name": "shfapi",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=../.env --env-file-if-exists=.env --watch server/index.js",
+    "start": "node --env-file-if-exists=../.env --env-file-if-exists=.env server/index.js",
+    "start:prod": "node --env-file-if-exists=../.env.production --env-file-if-exists=.env.production server/index.js",
+    "test": "node --test",
+    "migrate:mysql-to-oracle": "node --env-file-if-exists=../.env.migration --env-file-if-exists=.env.migration scripts/migrate-mysql-to-oracle.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "mysql2": "^3.26.0",
+    "oracledb": "^6.10.0"
+  }
+}
