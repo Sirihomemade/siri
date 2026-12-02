@@ -60,10 +60,19 @@ jobs:
           name: node-app
           path: deploy-package
 
+      - name: Check Azure publish profile secret
+        env:
+          AZURE_WEBAPP_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+        run: |
+          if [ -z "$AZURE_WEBAPP_PUBLISH_PROFILE" ]; then
+            echo "Missing GitHub Actions secret AZURE_WEBAPP_PUBLISH_PROFILE. Add the App Service publish profile XML in repository Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:
           app-name: SirisHomeMade
           slot-name: Production
           package: deploy-package
-          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_SIRI_HOME_MADES }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
