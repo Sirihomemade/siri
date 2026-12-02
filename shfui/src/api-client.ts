@@ -1,5 +1,3 @@
-import { firebaseAuth, firebaseAuthConfigured } from "./firebase";
-
 const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/+$/, "");
 
 export function apiUrl(path: string) {
@@ -7,9 +5,7 @@ export function apiUrl(path: string) {
 }
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = firebaseAuthConfigured
-    ? await firebaseAuth?.currentUser?.getIdToken()
-    : localStorage.getItem("northstar-token");
+  const token = localStorage.getItem("northstar-token");
   const response = await fetch(apiUrl(path), {
     ...options,
     headers: {

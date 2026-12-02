@@ -3,26 +3,19 @@ import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from
 import { readFile, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { getApp, getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { getFirestore } from "firebase-admin/firestore";
-import { getStorage } from "firebase-admin/storage";
-import { createFirestoreStorage } from "./firestore-storage.js";
-import { storeProductImage } from "./firebase-media.js";
+import { createAzureSqlPool, createAzureSqlStorage } from "./azure-sql-storage.js";
+import { createAzureBlobJsonStorage } from "./azure-blob-json-storage.js";
+import { createResilientStorage } from "./resilient-storage.js";
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
 const host = process.env.HOST || "0.0.0.0";
 const root = path.dirname(fileURLToPath(import.meta.url));
+const uiBuildPath = path.resolve(root, "../../shfui/dist");
 const dataPath = process.env.DATA_FILE || path.join(root, "data.json");
-const firebaseProjectId = process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
 const configuredAppOrigins = [
   process.env.APP_ORIGIN,
   ...(process.env.APP_ORIGINS || "").split(","),
-  ...(firebaseProjectId ? [
-    `https://${firebaseProjectId}.web.app`,
-    `https://${firebaseProjectId}.firebaseapp.com`,
-  ] : []),
 ].map((origin) => String(origin || "").trim()).filter(Boolean);
 const appOrigins = [...new Set((configuredAppOrigins.length ? configuredAppOrigins : [
   "http://localhost:5173",
@@ -31,47 +24,20 @@ const appOrigins = [...new Set((configuredAppOrigins.length ? configuredAppOrigi
   .map((origin) => new URL(origin).origin))];
 const appOrigin = appOrigins[0];
 const storageDriver = String(process.env.DB_DRIVER || (
-  process.env.NODE_ENV === "production" || firebaseProjectId
-    ? "firestore"
-    : process.env.ORACLE_USER
-      ? "oracle"
-      : "json"
+  process.env.NODE_ENV === "production"
+    ? "azure-sql"
+    : "json"
 )).trim().toLowerCase();
-if (!["json", "oracle", "firestore"].includes(storageDriver)) {
-  throw new Error("DB_DRIVER must be 'json', 'oracle', or 'firestore'.");
+if (!["json", "azure-sql"].includes(storageDriver)) {
+  throw new Error("DB_DRIVER must be 'json' or 'azure-sql'.");
 }
-if (storageDriver === "oracle" && (!process.env.ORACLE_USER || !process.env.ORACLE_PASSWORD)) {
-  throw new Error("Set ORACLE_USER and ORACLE_PASSWORD to use Oracle storage.");
-}
-let oracleStore = null;
-if (storageDriver === "oracle") {
-  const { createOracleStorage } = await import("./oracle-storage.js");
-  oracleStore = createOracleStorage({
-    user: process.env.ORACLE_USER,
-    password: process.env.ORACLE_PASSWORD,
-    connectString: process.env.ORACLE_CONNECT_STRING,
-    host: process.env.ORACLE_HOST,
-    port: process.env.ORACLE_PORT,
-    serviceName: process.env.ORACLE_SERVICE_NAME,
-    privilege: process.env.ORACLE_PRIVILEGE,
-    clientLibDir: process.env.ORACLE_CLIENT_LIB_DIR,
-  });
-}
-const firebaseApp = storageDriver === "firestore"
-  ? getApps().length
-    ? getApp()
-    : initializeApp(firebaseProjectId ? { projectId: firebaseProjectId } : undefined)
+const azureSqlStore = storageDriver === "azure-sql"
+  ? createAzureSqlStorage(createAzureSqlPool())
   : null;
-const firebaseStore = firebaseApp ? createFirestoreStorage(getFirestore(firebaseApp)) : null;
-const firebaseAuth = firebaseApp ? getAuth(firebaseApp) : null;
-
-function firebaseStorageBucket() {
-  if (!firebaseApp) return null;
-  const bucketName = String(process.env.FIREBASE_STORAGE_BUCKET || "").trim();
-  return bucketName
-    ? getStorage(firebaseApp, `gs://${bucketName}`).bucket()
-    : getStorage(firebaseApp).bucket();
-}
+const blobJsonStore = storageDriver === "azure-sql" ? createAzureBlobJsonStorage() : null;
+const persistentStore = azureSqlStore && blobJsonStore
+  ? createResilientStorage({ database: azureSqlStore, backup: blobJsonStore })
+  : azureSqlStore;
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.set({
@@ -108,31 +74,6 @@ app.use(express.json({
     req.rawBody = Buffer.from(buffer);
   },
 }));
-app.use(asyncRoute(async (req, _res, next) => {
-  req.firebaseIdentity = undefined;
-  if (!firebaseAuth) return next();
-  const authorization = req.headers.authorization || "";
-  const match = authorization.match(/^Bearer\s+(.+)$/i);
-  if (!match) return next();
-  try {
-    req.firebaseIdentity = await firebaseAuth.verifyIdToken(match[1]);
-  } catch (error) {
-    const invalidTokenCodes = new Set([
-      "auth/argument-error",
-      "auth/id-token-expired",
-      "auth/id-token-revoked",
-      "auth/invalid-id-token",
-      "auth/invalid-user-token",
-      "auth/tenant-id-mismatch",
-      "auth/user-disabled",
-      "auth/user-not-found",
-    ]);
-    if (!invalidTokenCodes.has(error.code)) throw error;
-    req.firebaseIdentity = null;
-  }
-  next();
-}));
-
 const requestWindows = new Map();
 function limitRequests({ limit, windowMs, key }) {
   return (req, res, next) => {
@@ -195,27 +136,26 @@ async function loadJsonData() {
 }
 
 async function loadData() {
-  if (firebaseStore) {
-    if (await firebaseStore.isEmpty()) {
-      return {
-        products: seedProducts,
-        orders: [],
-        customers: [],
-        adminUsers: [],
-        payments: [],
-        supportTickets: [],
-        productSearches: [],
-      };
+  if (persistentStore) {
+    await persistentStore.initialize();
+    let savedData;
+    try {
+      savedData = await persistentStore.load();
+    } catch (error) {
+      try {
+        savedData = JSON.parse(await readFile(dataPath, "utf8"));
+        console.error("Azure SQL and Blob backup are unavailable; restored the last local JSON snapshot.");
+      } catch (localError) {
+        if (localError.code !== "ENOENT") throw localError;
+        throw error;
+      }
     }
-    return firebaseStore.load();
+    if (savedData) return savedData;
+    const initialData = await loadJsonData();
+    await persistentStore.save(initialData);
+    return initialData;
   }
-  if (!oracleStore) return loadJsonData();
-  await oracleStore.initialize();
-  const savedData = await oracleStore.load();
-  if (savedData) return savedData;
-  const importedData = await loadJsonData();
-  await oracleStore.save(importedData);
-  return importedData;
+  return loadJsonData();
 }
 
 let data = await loadData();
@@ -231,8 +171,16 @@ const shiprocketCreations = new Set();
 let writeQueue = Promise.resolve();
 
 async function saveData() {
-  if (firebaseStore) return firebaseStore.save(data);
-  if (oracleStore) return oracleStore.save(data);
+  if (persistentStore) {
+    await persistentStore.save(data);
+    if (blobJsonStore) {
+      await mkdir(path.dirname(dataPath), { recursive: true });
+      const temporaryPath = `${dataPath}.tmp`;
+      await writeFile(temporaryPath, JSON.stringify(data, null, 2));
+      await rename(temporaryPath, dataPath);
+    }
+    return;
+  }
   await mkdir(path.dirname(dataPath), { recursive: true });
   const temporaryPath = `${dataPath}.tmp`;
   await writeFile(temporaryPath, JSON.stringify(data, null, 2));
@@ -303,27 +251,6 @@ function createAdminSession(adminUser) {
 }
 
 function currentCustomer(req) {
-  if (firebaseAuth) {
-    const identity = req.firebaseIdentity;
-    if (!identity || identity === null) return undefined;
-    const profile = data.customers.find((item) =>
-      item.firebaseUid === identity.uid ||
-      (identity.email_verified === true &&
-        item.email === String(identity.email || "").toLowerCase() &&
-        (!item.firebaseUid || item.firebaseUid === identity.uid)),
-    );
-    if (profile) return { ...profile, role: identity.admin === true ? "admin" : "customer" };
-    if (identity.admin === true) {
-      return {
-        id: identity.uid,
-        name: identity.name || identity.email || "Administrator",
-        email: String(identity.email || "").toLowerCase(),
-        firebaseUid: identity.uid,
-        role: "admin",
-      };
-    }
-    return undefined;
-  }
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
   const session = token && sessions.get(token);
   if (!session) return undefined;
@@ -338,57 +265,8 @@ function currentCustomer(req) {
 function requireAdmin(req, res, next) {
   const customer = currentCustomer(req);
   if (!customer) return res.status(401).json({ error: "Sign in with your CRM admin account to continue." });
-  if (firebaseAuth && req.firebaseIdentity?.admin !== true) {
-    return res.status(403).json({ error: "CRM admin access is required for this action." });
-  }
   if (customer.role !== "admin") return res.status(403).json({ error: "CRM admin access is required for this action." });
   next();
-}
-
-async function ensureFirebaseCustomer(identity, { create = false } = {}) {
-  const email = String(identity.email || "").trim().toLowerCase();
-  if (!identity.uid || !email) {
-    throw providerError(401, "A verified Firebase email account is required.");
-  }
-  let customer = data.customers.find((item) => item.firebaseUid === identity.uid);
-  const existingEmail = data.customers.find((item) => item.email === email);
-  if (!customer && existingEmail) {
-    if (identity.email_verified !== true) {
-      throw providerError(403, "Verify your email address before linking this existing account.");
-    }
-    if (existingEmail.firebaseUid && existingEmail.firebaseUid !== identity.uid) {
-      throw providerError(409, "This email address is already linked to another account.");
-    }
-    customer = existingEmail;
-    customer.firebaseUid = identity.uid;
-  }
-  if (!customer && create) {
-    customer = {
-      id: `c-${identity.uid}`,
-      firebaseUid: identity.uid,
-      name: String(identity.name || email.split("@")[0]),
-      email,
-      phone: "",
-      address: "",
-      role: "customer",
-      createdAt: new Date().toISOString(),
-    };
-    data.customers.push(customer);
-  }
-  if (!customer) return undefined;
-  customer.role = identity.admin === true ? "admin" : "customer";
-  if (identity.admin === true && !data.adminUsers.some((item) => item.firebaseUid === identity.uid)) {
-    data.adminUsers.push({
-      id: `a-${identity.uid}`,
-      firebaseUid: identity.uid,
-      username: email,
-      email,
-      name: customer.name,
-      role: "admin",
-      createdAt: customer.createdAt,
-    });
-  }
-  return customer;
 }
 
 function isAdminEmail(email) {
@@ -1081,9 +959,7 @@ async function sendShipmentNotifications(order, eventKey) {
   return notifyOrderEvent(order, eventKey);
 }
 
-const apiBaseUrl = new URL(process.env.API_PUBLIC_URL || (
-  firebaseProjectId ? `https://${firebaseProjectId}.web.app/api` : `http://localhost:${port}/api`
-));
+const apiBaseUrl = new URL(process.env.API_PUBLIC_URL || `http://localhost:${port}/api`);
 if (!["http:", "https:"].includes(apiBaseUrl.protocol)) {
   throw new Error("API_PUBLIC_URL must use HTTP or HTTPS.");
 }
@@ -1183,7 +1059,15 @@ app.get("/api", (_req, res) => res.json({
   })),
 }));
 app.get("/api/openapi.json", (_req, res) => res.json(openApiDocument));
-app.get("/api/health", (_req, res) => res.json({ status: "ok", storage: storageDriver }));
+app.get("/api/health", asyncRoute(async (_req, res) => {
+  if (persistentStore?.health) {
+    const storage = await persistentStore.health();
+    const available = storage.database === "connected" || storage.backup === "connected";
+    return res.status(available ? 200 : 503).json({ status: available ? "ok" : "unavailable", storage: storageDriver, ...storage });
+  }
+  if (azureSqlStore) await azureSqlStore.ping();
+  res.json({ status: "ok", storage: storageDriver, ...(azureSqlStore ? { database: "connected" } : {}) });
+}));
 
 app.get("/api/crm/payment-overview", requireAdmin, (req, res) => {
   const payments = [...data.payments].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -1208,12 +1092,7 @@ app.get("/api/crm/payment-overview", requireAdmin, (req, res) => {
 });
 
 app.get("/api/crm/search-analytics", requireAdmin, asyncRoute(async (_req, res) => {
-  const analytics = firebaseStore
-    ? await firebaseStore.getProductSearchAnalytics(30)
-    : oracleStore
-      ? await oracleStore.getProductSearchAnalytics(30)
-    : productSearchAnalyticsFromRows(data.productSearches);
-  res.json(analytics);
+  res.json(productSearchAnalyticsFromRows(data.productSearches));
 }));
 
 let lastProductSearchPruneAt = 0;
@@ -1236,65 +1115,32 @@ app.post("/api/product-searches", productSearchRateLimit, asyncRoute(async (req,
   const searchedAt = now.toISOString();
   const searchDate = searchedAt.slice(0, 10);
   const visitorHash = productSearchVisitorHash(visitorId);
-  if (firebaseStore) {
-    await firebaseStore.recordProductSearches(matchingProducts, searchDate, visitorHash, normalizedQuery, searchedAt);
-    for (const product of matchingProducts) {
-      const existing = data.productSearches.find((entry) =>
-        entry.productId === product.id && entry.searchDate === searchDate && entry.visitorHash === visitorHash,
-      );
-      if (existing) {
-        existing.searchCount += 1;
-        existing.searchTerm = normalizedQuery;
-        existing.lastSearchedAt = searchedAt;
-      } else {
-        data.productSearches.push({
-          productId: product.id,
-          productName: product.name,
-          searchDate,
-          visitorHash,
-          searchTerm: normalizedQuery,
-          searchCount: 1,
-          lastSearchedAt: searchedAt,
-        });
-      }
+  for (const product of matchingProducts) {
+    const existing = data.productSearches.find((entry) =>
+      entry.productId === product.id && entry.searchDate === searchDate && entry.visitorHash === visitorHash,
+    );
+    if (existing) {
+      existing.searchCount += 1;
+      existing.searchTerm = normalizedQuery;
+      existing.lastSearchedAt = searchedAt;
+    } else {
+      data.productSearches.push({
+        productId: product.id,
+        productName: product.name,
+        searchDate,
+        visitorHash,
+        searchTerm: normalizedQuery,
+        searchCount: 1,
+        lastSearchedAt: searchedAt,
+      });
     }
-  } else if (oracleStore) {
-    await oracleStore.recordProductSearches(matchingProducts, searchDate, visitorHash, normalizedQuery, searchedAt);
-  } else {
-    for (const product of matchingProducts) {
-      const existing = data.productSearches.find((entry) =>
-        entry.productId === product.id && entry.searchDate === searchDate && entry.visitorHash === visitorHash,
-      );
-      if (existing) {
-        existing.searchCount += 1;
-        existing.searchTerm = normalizedQuery;
-        existing.lastSearchedAt = searchedAt;
-      } else {
-        data.productSearches.push({
-          productId: product.id,
-          productName: product.name,
-          searchDate,
-          visitorHash,
-          searchTerm: normalizedQuery,
-          searchCount: 1,
-          lastSearchedAt: searchedAt,
-        });
-      }
-    }
-    await persist();
   }
+  await persist();
 
   if (Date.now() - lastProductSearchPruneAt >= 24 * 60 * 60 * 1000) {
     const retentionDate = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    if (firebaseStore) {
-      await firebaseStore.pruneProductSearchAnalytics(retentionDate);
-      data.productSearches = data.productSearches.filter((entry) => entry.searchDate >= retentionDate);
-    }
-    else if (oracleStore) await oracleStore.pruneProductSearchAnalytics(retentionDate);
-    else {
-      data.productSearches = data.productSearches.filter((entry) => entry.searchDate >= retentionDate);
-      await persist();
-    }
+    data.productSearches = data.productSearches.filter((entry) => entry.searchDate >= retentionDate);
+    await persist();
     lastProductSearchPruneAt = Date.now();
   }
   res.json({ recorded: true, matchedProducts: matchingProducts.length });
@@ -1415,14 +1261,11 @@ app.post("/api/products", requireAdmin, asyncRoute(async (req, res) => {
     return res.status(400).json({ error: "Name, category, valid 250g and 500g prices, and image are required." });
   }
   const productId = `p-${randomBytes(5).toString("hex")}`;
-  const storedImage = firebaseStore
-    ? await storeProductImage(firebaseStorageBucket(), productId, image.trim())
-    : image.trim();
   const product = {
     id: productId,
     name: name.trim(), category: category.trim(), price: numericPrice, price500: numericPrice500,
     compareAt: Number(compareAt) > 0 ? Number(compareAt) : null,
-    image: storedImage,
+    image: image.trim(),
     description: String(description || "").trim(),
     stock: numericStock, rating: 5, badge: String(badge || "").trim(),
   };
@@ -1447,7 +1290,6 @@ const updateProduct = asyncRoute(async (req, res) => {
   next.price500 = numericPrice500;
   next.compareAt = Number(next.compareAt) > 0 ? Number(next.compareAt) : null;
   next.stock = numericStock;
-  if (firebaseStore) next.image = await storeProductImage(firebaseStorageBucket(), current.id, next.image);
   data.products[index] = next;
   await persist();
   res.json(next);
@@ -1473,94 +1315,22 @@ app.post("/api/auth/admin/bootstrap", authRateLimit, asyncRoute(async (req, res)
   const email = String(req.body.email || username).trim().toLowerCase();
   const password = String(req.body.password || "");
   const confirmPassword = String(req.body.confirmPassword || "");
-  if (firebaseAuth) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-      || password.length < 12
-      || password.length > 128
-      || password !== confirmPassword) {
-      return res.status(400).json({ error: "Enter a valid admin email and matching passwords of 12-128 characters." });
-    }
-    if (data.adminUsers.some((item) => item.firebaseUid)) {
-      return res.status(409).json({ error: "A Firebase CRM administrator has already been created." });
-    }
-    const displayName = String(req.body.name || username || email.split("@")[0]).trim();
-    let authUser;
-    try {
-      authUser = await firebaseAuth.createUser({ email, password, displayName });
-    } catch (error) {
-      if (error.code === "auth/email-already-exists") {
-        return res.status(409).json({ error: "This email already has a Firebase Authentication account." });
-      }
-      throw error;
-    }
-    try {
-      await firebaseAuth.setCustomUserClaims(authUser.uid, { admin: true });
-    } catch (error) {
-      try {
-        await firebaseAuth.deleteUser(authUser.uid);
-      } catch (cleanupError) {
-        console.error("Firebase admin bootstrap cleanup failed.", cleanupError);
-      }
-      throw error;
-    }
-    let customer = data.customers.find((item) => item.email === email);
-    const previousCustomer = customer ? { ...customer } : null;
-    if (customer) {
-      customer.firebaseUid = authUser.uid;
-      customer.name = displayName;
-      customer.role = "admin";
-    } else {
-      customer = {
-        id: `c-${authUser.uid}`,
-        firebaseUid: authUser.uid,
-        name: displayName,
-        email,
-        phone: "",
-        address: "",
-        role: "admin",
-        createdAt: new Date().toISOString(),
-      };
-      data.customers.push(customer);
-    }
-    data.adminUsers.push({
-      id: `a-${authUser.uid}`,
-      firebaseUid: authUser.uid,
-      username: email,
-      email,
-      name: displayName,
-      role: "admin",
-      createdAt: customer.createdAt,
-    });
-    try {
-      await persist();
-    } catch (error) {
-      data.adminUsers = data.adminUsers.filter((item) => item.firebaseUid !== authUser.uid);
-      if (previousCustomer) Object.assign(customer, previousCustomer);
-      else data.customers = data.customers.filter((item) => item.firebaseUid !== authUser.uid);
-      try {
-        await firebaseAuth.deleteUser(authUser.uid);
-      } catch (cleanupError) {
-        console.error("Firebase admin bootstrap rollback failed.", cleanupError);
-      }
-      throw error;
-    }
-    return res.status(201).json({ customer: safeCustomer(customer) });
-  }
   if (data.adminUsers.length) {
     return res.status(409).json({ error: "A CRM administrator has already been created." });
   }
-  if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     || password.length < 12
     || password.length > 128
     || password !== confirmPassword) {
-    return res.status(400).json({ error: "Enter a 3-64 character username and matching passwords of 12-128 characters." });
+    return res.status(400).json({ error: "Enter a valid admin email and matching passwords of 12-128 characters." });
   }
 
+  const adminUsername = username || email;
   const adminUser = {
     id: `a-${randomBytes(8).toString("hex")}`,
-    name: username,
-    email: "",
-    username,
+    name: String(req.body.name || adminUsername).trim(),
+    email,
+    username: adminUsername,
     passwordHash: hashPassword(password),
     role: "admin",
     createdAt: new Date().toISOString(),
@@ -1583,21 +1353,8 @@ app.post("/api/auth/register", authRateLimit, asyncRoute(async (req, res) => {
   if (!normalizedFirstName || normalizedFirstName.length > 80 || !normalizedLastName || normalizedLastName.length > 80 ||
       normalizedEmail.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
       normalizedPhone.length > 64 || phoneDigits < 7 || phoneDigits > 15 ||
-      (!firebaseAuth && (normalizedPassword.length < 8 || normalizedPassword.length > 128 || normalizedPassword !== normalizedConfirmation))) {
+      normalizedPassword.length < 8 || normalizedPassword.length > 128 || normalizedPassword !== normalizedConfirmation) {
     return res.status(400).json({ error: "Enter your first and last name, a valid email and phone number, and matching passwords of at least 8 characters." });
-  }
-  if (firebaseAuth) {
-    if (!req.firebaseIdentity || req.firebaseIdentity === null) {
-      return res.status(401).json({ error: "Sign in with Firebase Authentication before creating your profile." });
-    }
-    if (String(req.firebaseIdentity.email || "").toLowerCase() !== normalizedEmail) {
-      return res.status(403).json({ error: "The signed-in Firebase email does not match this profile." });
-    }
-    const customer = await ensureFirebaseCustomer(req.firebaseIdentity, { create: true });
-    customer.name = `${normalizedFirstName} ${normalizedLastName}`;
-    customer.phone = normalizedPhone;
-    await persist();
-    return res.status(201).json({ customer: safeCustomer(customer) });
   }
   if (data.customers.some((customer) => customer.email === normalizedEmail)) return res.status(409).json({ error: "An account with that email already exists." });
   const passwordHash = hashPassword(normalizedPassword);
@@ -1608,22 +1365,12 @@ app.post("/api/auth/register", authRateLimit, asyncRoute(async (req, res) => {
     await persist();
   } catch (error) {
     data.customers = data.customers.filter((item) => item.id !== customer.id);
-    if (firebaseAuth && customer.firebaseUid) {
-      try {
-        await firebaseAuth.deleteUser(customer.firebaseUid);
-      } catch (cleanupError) {
-        console.error("Firebase customer creation rollback failed.", cleanupError);
-      }
-    }
     throw error;
   }
   const token = createSession(customer.email);
   res.status(201).json({ customer: safeCustomer(customer), token });
 }));
 app.post("/api/auth/login", authRateLimit, asyncRoute(async (req, res) => {
-  if (firebaseAuth) {
-    return res.status(410).json({ error: "Use Firebase Authentication to sign in." });
-  }
   const password = String(req.body.password || "");
   if (password.length > 128) return res.status(401).json({ error: "Email or password is incorrect." });
   const identifier = String(req.body.username || req.body.email || "").trim().toLowerCase();
@@ -1652,30 +1399,19 @@ app.post("/api/auth/login", authRateLimit, asyncRoute(async (req, res) => {
   res.json({ customer: safeCustomer(customer), token });
 }));
 app.get("/api/auth/me", asyncRoute(async (req, res) => {
-  if (firebaseAuth) {
-    if (!req.firebaseIdentity || req.firebaseIdentity === null) {
-      return res.status(401).json({ error: "Sign in to continue." });
-    }
-    const customer = await ensureFirebaseCustomer(req.firebaseIdentity, { create: true });
-    await persist();
-    return res.json(safeCustomer(customer));
-  }
   const customer = currentCustomer(req);
   if (!customer) return res.status(401).json({ error: "Sign in to continue." });
   res.json(safeCustomer(customer));
 }));
 app.post("/api/auth/logout", (req, res) => {
-  if (firebaseAuth) return res.status(204).end();
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
   if (token) sessions.delete(token);
   res.status(204).end();
 });
 app.get("/api/auth/google/config", (_req, res) => {
-  if (firebaseAuth) return res.json({ configured: true, provider: "firebase" });
   res.json({ configured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) });
 });
 app.get("/api/auth/google", authRateLimit, (req, res) => {
-  if (firebaseAuth) return res.status(410).json({ error: "Use Firebase Authentication for Google sign-in." });
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
     return res.status(503).json({ error: "Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the API environment." });
   }
@@ -1777,53 +1513,23 @@ app.post("/api/customers", requireAdmin, asyncRoute(async (req, res) => {
   if (data.customers.some((customer) => customer.email === email)) {
     return res.status(409).json({ error: "A customer with that email already exists." });
   }
-  let customer;
-  if (firebaseAuth) {
-    let authUser;
-    try {
-      authUser = await firebaseAuth.createUser({ email, password, displayName: name });
-    } catch (error) {
-      if (error.code === "auth/email-already-exists") {
-        return res.status(409).json({ error: "An account with that email already exists in Firebase Authentication." });
-      }
-      throw error;
-    }
-    customer = {
-      id: `c-${authUser.uid}`,
-      firebaseUid: authUser.uid,
-      name,
-      email,
-      phone,
-      address,
-      role: "customer",
-      createdAt: new Date().toISOString(),
-    };
-  } else {
-    const salt = randomBytes(16).toString("hex");
-    const passwordHash = `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
-    customer = {
-      id: `c-${randomBytes(5).toString("hex")}`,
-      name,
-      email,
-      phone,
-      address,
-      passwordHash,
-      role: "customer",
-      createdAt: new Date().toISOString(),
-    };
-  }
+  const salt = randomBytes(16).toString("hex");
+  const passwordHash = `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
+  const customer = {
+    id: `c-${randomBytes(5).toString("hex")}`,
+    name,
+    email,
+    phone,
+    address,
+    passwordHash,
+    role: "customer",
+    createdAt: new Date().toISOString(),
+  };
   data.customers.push(customer);
   try {
     await persist();
   } catch (error) {
     data.customers = data.customers.filter((item) => item.id !== customer.id);
-    if (firebaseAuth && customer.firebaseUid) {
-      try {
-        await firebaseAuth.deleteUser(customer.firebaseUid);
-      } catch (cleanupError) {
-        console.error("Firebase CRM customer rollback failed.", cleanupError);
-      }
-    }
     throw error;
   }
   res.status(201).json(safeCustomer(customer));
@@ -1885,9 +1591,6 @@ app.delete("/api/customers/:id", requireAdmin, asyncRoute(async (req, res) => {
   const customer = data.customers[index];
   if (customer.role === "admin") {
     return res.status(409).json({ error: "Administrator accounts cannot be deleted through this endpoint." });
-  }
-  if (firebaseAuth && customer.firebaseUid) {
-    await firebaseAuth.deleteUser(customer.firebaseUid);
   }
   data.customers.splice(index, 1);
   const revokedTokens = new Set();
@@ -2301,9 +2004,21 @@ app.post("/api/orders/:id/shiprocket", requireAdmin, asyncRoute(async (req, res)
   });
 }));
 
+app.use(express.static(uiBuildPath, { index: false }));
+app.use((req, res, next) => {
+  if (req.method !== "GET" || req.path === "/api" || req.path.startsWith("/api/")) return next();
+  res.sendFile(path.join(uiBuildPath, "index.html"), (error) => {
+    if (error) next(error);
+  });
+});
+
 app.use((error, _req, res, _next) => {
   const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
-  console.error("API request failed.", { status, code: error.code || "UNCLASSIFIED" });
+  console.error("API request failed.", {
+    status,
+    code: error.code || "UNCLASSIFIED",
+    message: String(error.message || "").slice(0, 240),
+  });
   const message = error.expose
     ? error.message
     : status === 413
@@ -2313,11 +2028,6 @@ app.use((error, _req, res, _next) => {
         : "The server could not complete your request.";
   res.status(status).json({ error: message });
 });
-
-app.get("/", (_req, res) => res.json({
-  name: "Siri's Home Foods API",
-  documentation: `${apiBase}/openapi.json`,
-}));
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   app.listen(port, host, () => console.log(`Siri's Home Foods API listening on http://${host}:${port}`));

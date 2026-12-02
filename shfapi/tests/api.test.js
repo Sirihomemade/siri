@@ -8,49 +8,21 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { createFirestoreStorage } from "../server/firestore-storage.js";
-import { migrateInlineImagesToStorage, storeProductImage } from "../server/firebase-media.js";
-import { resolveOracleConnectString, resolveOraclePrivilege } from "../server/oracle-storage.js";
+import { createAzureSqlConfig } from "../server/azure-sql-storage.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-class MemoryFirestore {
-  constructor() {
-    this.collections = new Map();
-  }
-
-  collection(name) {
-    if (!this.collections.has(name)) this.collections.set(name, new Map());
-    const records = this.collections.get(name);
-    return {
-      doc: (id) => ({
-        id,
-        records,
-        get: async () => ({ exists: records.has(id), data: () => records.get(id) }),
-        set: async (value) => records.set(id, value),
-        delete: async () => records.delete(id),
-      }),
-      get: async () => ({
-        docs: [...records.entries()].map(([id, value]) => ({
-          id,
-          data: () => value,
-          ref: { id, records },
-        })),
-        empty: records.size === 0,
-      }),
-      limit: () => ({ get: async () => ({ empty: records.size === 0 }) }),
-    };
-  }
-
-  bulkWriter() {
-    return {
-      set: (reference, value) => reference.records.set(reference.id, value),
-      delete: (reference) => reference.records.delete(reference.id),
-      close: async () => {},
-    };
-  }
-}
+test("Azure SQL selects configured SQL credentials or the available Azure identity", () => {
+  const base = { AZURE_SQL_SERVER: "shmprod.database.windows.net", AZURE_SQL_DATABASE: "SiriHMProdDB" };
+  assert.equal(createAzureSqlConfig(base).authentication.type, "azure-active-directory-default");
+  assert.equal(createAzureSqlConfig({ ...base, WEBSITE_SITE_NAME: "siri-app" }).authentication.type,
+    "azure-active-directory-msi-app-service");
+  const sqlLogin = createAzureSqlConfig({ ...base, WEBSITE_SITE_NAME: "siri-app", AZURE_SQL_USER: "app-login", AZURE_SQL_PASSWORD: "test-password" });
+  assert.equal(sqlLogin.user, "app-login");
+  assert.equal(sqlLogin.password, "test-password");
+  assert.throws(() => createAzureSqlConfig({ ...base, AZURE_SQL_USER: "app-login" }), /Set both AZURE_SQL_USER and AZURE_SQL_PASSWORD/);
+});
 
 async function availablePort() {
   const listener = net.createServer();
@@ -82,76 +54,6 @@ async function call(baseUrl, route, options = {}) {
   const body = response.status === 204 ? null : await response.json();
   return { response, body };
 }
-
-test("Firestore persistence preserves records without legacy password hashes", async () => {
-  const firestore = new MemoryFirestore();
-  const storage = createFirestoreStorage(firestore);
-  await storage.save({
-    products: [{ id: "p-1", name: "Pickle", image: "https://example.test/pickle.jpg" }],
-    customers: [{ id: "c-1", email: "customer@example.test", passwordHash: "legacy-hash" }],
-    adminUsers: [{ id: "a-1", username: "owner", passwordHash: "legacy-hash" }],
-    orders: [{ id: "o-1", items: [{ productId: "p-1", quantity: 1 }] }],
-    payments: [],
-    supportTickets: [],
-    productSearches: [],
-    catalogVersion: "v1",
-  });
-  const loaded = await storage.load();
-  assert.equal(loaded.products[0].id, "p-1");
-  assert.equal(loaded.customers[0].email, "customer@example.test");
-  assert.equal("passwordHash" in firestore.collections.get("customers").get("c-1"), false);
-  assert.equal("passwordHash" in firestore.collections.get("adminUsers").get("a-1"), false);
-  assert.equal(loaded.orders[0].items[0].quantity, 1);
-  assert.equal(loaded.catalogVersion, "v1");
-  assert.equal(await storage.isEmpty(), false);
-});
-
-test("Firebase product image upload stores content and returns a download URL", async () => {
-  let uploaded;
-  const bucket = {
-    name: "siri-daa91.firebasestorage.app",
-    file: (name) => ({
-      save: async (content, options) => { uploaded = { name, content, options }; },
-    }),
-  };
-  const image = await storeProductImage(bucket, "p-1", "data:image/png;base64,aGVsbG8=");
-  assert.match(image, /^https:\/\/firebasestorage\.googleapis\.com\//);
-  assert.equal(uploaded.content.toString(), "hello");
-  assert.equal(uploaded.options.metadata.contentType, "image/png");
-  await assert.rejects(() => storeProductImage(bucket, "p-1", "data:image/svg+xml;base64,PHN2Zz4="), /JPEG, PNG, WebP, or GIF/);
-});
-
-test("Oracle image migration externalizes product and order images and reuses duplicate uploads", async () => {
-  const uploads = [];
-  const bucket = {
-    name: "siri-daa91.firebasestorage.app",
-    file: (name) => ({
-      save: async (content, options) => uploads.push({ name, content, options }),
-    }),
-  };
-  const image = "data:image/png;base64,aGVsbG8=";
-  const source = {
-    products: [{ id: "p-1", image }],
-    orders: [{ id: "o-1", items: [{ productId: "p-1", image }, { productId: "p-2", image: "https://example.test/image.png" }] }],
-  };
-  await migrateInlineImagesToStorage(bucket, source);
-  assert.equal(uploads.length, 1);
-  assert.match(source.products[0].image, /^https:\/\/firebasestorage\.googleapis\.com\//);
-  assert.equal(source.orders[0].items[0].image, source.products[0].image);
-  assert.equal(source.orders[0].items[1].image, "https://example.test/image.png");
-});
-
-test("Oracle connection configuration resolves service names and SYSDBA mode", () => {
-  assert.equal(resolveOracleConnectString({
-    host: "192.168.1.41",
-    port: "1521",
-    serviceName: "FREEPDB1",
-  }), "192.168.1.41:1521/FREEPDB1");
-  assert.equal(resolveOracleConnectString({ connectString: "oracle.example:1521/APP" }), "oracle.example:1521/APP");
-  assert.equal(resolveOraclePrivilege(""), undefined);
-  assert.equal(resolveOraclePrivilege("SYSDBA") > 0, true);
-  assert.throws(() => resolveOracleConnectString({ host: "db", port: "0", serviceName: "APP" }), /ORACLE_PORT/);
-});
 
 test("admin bootstrap, product stock, and private order tracking", async (t) => {
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), "siris-home-foods-api-test-"));
@@ -386,6 +288,7 @@ test("admin bootstrap, product stock, and private order tracking", async (t) => 
     body: JSON.stringify({
       bootstrapKey: "test-admin-bootstrap-secret",
       username: "siri",
+      email: "owner@example.com",
       password: "test-admin-password-123",
       confirmPassword: "test-admin-password-123",
     }),
@@ -687,6 +590,7 @@ test("paid checkout creates tracking, sends email, and supports AI ticket escala
     body: JSON.stringify({
       bootstrapKey: "test-admin-bootstrap-secret",
       username: "crm-owner",
+      email: "crm-owner@example.com",
       password: "test-admin-password-123",
       confirmPassword: "test-admin-password-123",
     }),

@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "main": "server/function.js",
+  "main": "server/index.js",
   "engines": {
     "node": ">=22"
   },
@@ -11,16 +11,13 @@
     "dev": "node --env-file-if-exists=../.env --watch server/index.js",
     "start": "node --env-file-if-exists=../.env server/index.js",
     "test": "node --test",
-    "migrate:mysql-to-oracle": "node --env-file-if-exists=../.env scripts/migrate-mysql-to-oracle.js",
-    "migrate:oracle-to-firestore": "node --env-file-if-exists=../.env scripts/migrate-oracle-to-firestore.js"
+    "migrate:json-to-azure-sql": "node --env-file-if-exists=../.env scripts/migrate-json-to-azure-sql.js",
+    "export:azure-sql-import": "node --env-file-if-exists=../.env scripts/export-azure-sql-import.js"
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
     "express": "^5.1.0",
-    "firebase-admin": "^13.5.0",
-    "firebase-functions": "^6.4.0"
-  },
-  "devDependencies": {
-    "mysql2": "^3.26.0",
-    "oracledb": "^6.10.0"
+    "mssql": "^12.8.4"
   }
 }

@@ -1,33 +1,31 @@
 # SHFAPI
 
-The Express REST API is deployed as the `api` Firebase Cloud Function in `asia-south1`. Production persistence uses Firestore and Firebase Authentication; the Admin SDK accesses Firestore and Storage. JSON storage is retained for local development and tests. The legacy Oracle adapter remains available for a local transition, while Oracle and MySQL drivers are development dependencies for migration tools.
+The Express API serves the storefront and CRM. Production data is stored in Azure SQL tables; local development uses the JSON file in `server/data.json` by default.
 
 ## Local development and tests
 
-Run both projects from the repository root with `npm run dev`. The API listens on port 3001. Without `DB_DRIVER`, Firebase project settings, or Oracle credentials, it uses the local JSON file. Run `npm test` from this folder to execute the API integration and adapter tests.
+Run both projects from the repository root with `npm run dev`. The API listens on port 3001. Set `DB_DRIVER=azure-sql` with Azure SQL settings to use Azure SQL locally. `npm test` runs the API integration checks.
 
-For local Firebase development, set `DB_DRIVER=firestore`, `FIREBASE_PROJECT_ID`, and the `VITE_FIREBASE_*` Web app values in the ignored root `.env`. Authenticate Firebase Admin with Application Default Credentials or the Firestore emulator. Never commit service-account credentials.
+## Azure SQL data
 
-## Firebase runtime setup
+Azure SQL creates tables for products, customers, admins, orders, order items, payments, support tickets, product searches, and settings. Each row has typed columns and a `payload_json` column to preserve the complete app record. An old `dbo.siri_app_state` snapshot is migrated automatically at startup and retained as a backup.
 
-Create the Firestore database and Storage bucket in `asia-south1`, enable Email/Password and Google Authentication, and configure `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`, `DB_DRIVER=firestore`, and `FIREBASE_STORAGE_BUCKET` in the ignored root `.env`. `firebase.json` deploys the Hosting SPA, API Function, Firestore rules/indexes, and Storage rules. The Firestore rules deny direct client access; the Storage rules allow reads only for product images and deny client writes.
+Generate a portal-ready SQL schema and data import from the local JSON snapshot with `npm run export:azure-sql-import`. The file is written to the git-ignored `backups/azure-sql-import.sql`; paste it into Azure SQL Query editor. Stop the App Service during imports.
 
-The bootstrap endpoint requires the `ADMIN_BOOTSTRAP_KEY` Functions secret. Optional provider secrets (Razorpay, Shiprocket, Resend, WhatsApp, and OpenAI) must be added to Secret Manager and to the `secrets` list in `server/function.js` before deployment. Redeploy after changing secret bindings. The API fails closed when provider integrations are not configured.
+To write directly from this computer instead, run `npm run migrate:json-to-azure-sql` for a dry run and `npm run migrate:json-to-azure-sql -- --apply` to import into an empty database. Add `--replace` only when you intend to replace existing Azure data; the importer backs up the current snapshot first.
 
-The Function is limited to one instance and one concurrent request because the current API uses a serialized in-memory data snapshot. Firestore collections are loaded at process startup and written as a serialized snapshot. Do not raise those limits without replacing that model with transactional per-entity operations.
+The API endpoint index is available at `/api`, with OpenAPI at `/api/openapi.json`. Provider credentials such as Razorpay and Shiprocket belong in the server environment, never in browser code.
 
-## Oracle-to-Firestore migration
+## Azure Blob JSON backup and failover
 
-Configure a read-only Oracle source account and destination Firebase project in the ignored root `.env`, then run `gcloud auth application-default login`.
+The API can keep a complete JSON snapshot in Azure Blob Storage and use it when Azure SQL is unavailable. Set these App Service environment variables to enable it:
 
-```powershell
-npm run migrate:oracle-to-firestore
-$env:FIRESTORE_MIGRATION_CONFIRM = "siri-daa91"
-npm run migrate:oracle-to-firestore -- --apply
-```
+- `AZURE_STORAGE_ACCOUNT_URL`: `https://<storage-account>.blob.core.windows.net`
+- `AZURE_STORAGE_CONTAINER`: optional; defaults to `siri-backups`
+- `AZURE_STORAGE_BLOB_NAME`: optional; defaults to `app-state.json`
 
-The first run is a dry run. The apply run refuses a non-empty Firestore database and requires the confirmation value to exactly match `FIREBASE_PROJECT_ID`; it verifies imported counts and does not change Oracle. Inline product images are uploaded to Firebase Storage. Existing scrypt password hashes are intentionally discarded: customers must register again with a verified email, and the first Firebase admin must be bootstrapped separately.
+For local development only, `AZURE_STORAGE_CONNECTION_STRING` can be used instead of the account URL. Do not commit or share the connection string. In Azure App Service, enable the system-assigned managed identity and grant it **Storage Blob Data Contributor** on the storage account. The backend creates the container if it does not exist, so the identity needs permission to create containers at that scope.
 
-The legacy MySQL-to-Oracle tool remains available as `npm run migrate:mysql-to-oracle`; it reads settings from the root `.env`.
+When Blob backup is configured, the API reads the newest timestamped snapshot from SQL or Blob, writes changes to both, and retries synchronization every 15 seconds. It also keeps an atomic local JSON journal at `DATA_FILE` (defaults to `server/data.json`) for recovery if both Azure services are temporarily unavailable. Configure `DATA_FILE` to a persistent App Service path if you rely on that last-resort journal across restarts. `/api/health` reports each Azure store and returns 503 only when both checks fail. If SQL is restored, the most recent available snapshot is copied back automatically.
 
-The API endpoint index is available at `/api`, with OpenAPI at `/api/openapi.json`. Payment and shipping integrations require their own provider accounts, secrets, webhook setup, and test-mode validation before live traffic.
+This is application-level failover. For protection against storage-account loss, also enable Azure Storage redundancy and blob versioning/soft delete in the Azure Portal.

@@ -6,16 +6,6 @@ import {
   ShoppingBag, SlidersHorizontal, Sparkles, Star, UserRound, Users, X,
 } from "lucide-react";
 import { apiUrl, request } from "./api-client";
-import {
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  sendEmailVerification,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-} from "firebase/auth";
-import { firebaseAuth, firebaseAuthConfigured, googleAuthProvider } from "./firebase";
 
 type Product = {
   id: string; name: string; category: string; price: number; price500: number; compareAt: number | null;
@@ -44,6 +34,24 @@ type Page = "shop" | "tracking" | "dashboard" | "products" | "orders" | "custome
 type Modal = "account" | "cart" | "checkout" | "product" | "add-to-bag" | "contact" | null;
 type CartFlight = { image: string; left: number; top: number; width: number; height: number; deltaX: number; deltaY: number };
 type CartFlightStyle = CSSProperties & { "--fly-x": string; "--fly-y": string };
+
+function playCartFlightChime(context: AudioContext) {
+  const start = context.currentTime;
+  [659.25, 880].forEach((frequency, index) => {
+    const noteStart = start + index * 0.08;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(frequency, noteStart);
+    gain.gain.setValueAtTime(0.0001, noteStart);
+    gain.gain.exponentialRampToValueAtTime(0.035, noteStart + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + 0.22);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(noteStart);
+    oscillator.stop(noteStart + 0.23);
+  });
+}
 type NotificationStatus = { shipment: "created" | "not_configured" | "failed"; emails: { customer: string; admin: string } };
 type RazorpayPaymentResponse = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
 type PaymentOverview = {
@@ -185,6 +193,7 @@ function App() {
   const [selectedQuantity, setSelectedQuantity] = useState(1);
   const [addSource, setAddSource] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [cartFlight, setCartFlight] = useState<CartFlight | null>(null);
+  const cartAudioContextRef = useRef<AudioContext | null>(null);
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState(route.category || "All");
@@ -196,6 +205,26 @@ function App() {
   const [shippingPendingId, setShippingPendingId] = useState<string | null>(null);
   const [trackingPendingId, setTrackingPendingId] = useState<string | null>(null);
   const [searchAnalyticsLoading, setSearchAnalyticsLoading] = useState(false);
+
+  const playCartSound = () => {
+    if (!window.AudioContext) {
+      console.warn("Cart animation sound is unavailable because this browser does not support Web Audio.");
+      return;
+    }
+    try {
+      const context = cartAudioContextRef.current ?? new window.AudioContext();
+      cartAudioContextRef.current = context;
+      if (context.state === "suspended") {
+        void context.resume().then(() => playCartFlightChime(context)).catch((error: unknown) => {
+          console.warn("Cart animation sound could not be played.", error);
+        });
+      } else {
+        playCartFlightChime(context);
+      }
+    } catch (error) {
+      console.warn("Cart animation sound could not be played.", error);
+    }
+  };
 
   const refresh = async (viewer: User | null = user) => {
     const nextProducts = await request<Product[]>("/products");
@@ -232,19 +261,6 @@ function App() {
 
   useEffect(() => {
     refresh().catch((error: Error) => setToast(error.message)).finally(() => setLoading(false));
-    if (firebaseAuthConfigured && firebaseAuth) {
-      return onAuthStateChanged(firebaseAuth, (currentUser) => {
-        if (!currentUser) {
-          setUser(null);
-          return;
-        }
-        request<User>("/auth/me").then((nextUser) => {
-          setUser(nextUser);
-          if (nextUser.role === "admin") return refresh(nextUser);
-          return undefined;
-        }).catch((error: Error) => setToast(error.message));
-      });
-    }
     const googleCode = new URLSearchParams(window.location.search).get("google_code");
     if (googleCode) {
       window.history.replaceState({}, "", window.location.pathname);
@@ -415,6 +431,7 @@ function App() {
         deltaX: rect.left + rect.width / 2 - (addSource.left + addSource.width / 2),
         deltaY: rect.top + rect.height / 2 - (addSource.top + addSource.height / 2),
       });
+      playCartSound();
     }
     setModal(null);
     setSelectedProduct(null);
@@ -460,14 +477,9 @@ function App() {
   const logout = async () => {
     let message = "You have been signed out.";
     try {
-      if (firebaseAuthConfigured && firebaseAuth) await signOut(firebaseAuth);
-      else await request("/auth/logout", { method: "POST" });
+      await request("/auth/logout", { method: "POST" });
     }
     catch (error) {
-      if (firebaseAuthConfigured) {
-        notify(`Could not sign out: ${(error as Error).message}`);
-        return;
-      }
       message = `Signed out locally, but server logout failed: ${(error as Error).message}`;
     }
     localStorage.removeItem("northstar-token");
@@ -690,74 +702,32 @@ function App() {
       return;
     }
     try {
-      if (firebaseAuthConfigured && firebaseAuth) {
-        if (mode === "signup") {
-          const firstName = String(form.get("firstName") || "").trim();
-          const lastName = String(form.get("lastName") || "").trim();
-          const phone = String(form.get("phone") || "").trim();
-          const credential = await createUserWithEmailAndPassword(firebaseAuth, email, password);
-          await updateProfile(credential.user, { displayName: `${firstName} ${lastName}` });
-          await sendEmailVerification(credential.user);
-          let result: { customer: User };
-          try {
-            result = await request<{ customer: User }>("/auth/register", {
-              method: "POST",
-              body: JSON.stringify({ firstName, lastName, email, phone }),
-            });
-          } catch (error) {
-            await signOut(firebaseAuth);
-            if ((error as Error).message.includes("Verify your email address")) {
-              throw new Error("We sent a verification link. Verify your email, then sign in to link your previous account.");
-            }
-            throw error;
-          }
-          setUser(result.customer);
-          await refresh(result.customer);
-          closeRouteModal();
-          notify("Account created. Please verify your email address.");
-          return;
-        }
-        if (adminSetupKey) {
-          await request<{ customer: User }>("/auth/admin/bootstrap", {
-            method: "POST",
-            body: JSON.stringify({
-              bootstrapKey: adminSetupKey,
-              email,
-              name: String(form.get("name") || email.split("@")[0]),
-              password,
-              confirmPassword: password,
-            }),
-          });
-        }
-        await signInWithEmailAndPassword(firebaseAuth, email, password);
-        const customer = await request<User>("/auth/me");
-        setUser(customer);
-        await refresh(customer);
-        closeRouteModal();
-        notify(`Welcome${customer.name ? `, ${customer.name.split(" ")[0]}` : ""}!`);
-        return;
-      }
-      const result = await request<{ customer: User; token: string }>(mode === "signup" ? "/auth/register" : "/auth/login", {
-        method: "POST", body: JSON.stringify(payload),
-      });
+      const crmMode = page !== "shop" && page !== "tracking";
+      const bootstrapAdmin = crmMode && Boolean(adminSetupKey);
+      const result = await request<{ customer: User; token: string }>(
+        bootstrapAdmin ? "/auth/admin/bootstrap" : mode === "signup" ? "/auth/register" : "/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify(bootstrapAdmin ? {
+            bootstrapKey: adminSetupKey,
+            email,
+            name: String(form.get("name") || email.split("@")[0]),
+            password,
+            confirmPassword: password,
+          } : payload),
+        },
+      );
       localStorage.setItem("northstar-token", result.token);
       setUser(result.customer);
       await refresh(result.customer);
       closeRouteModal();
-      notify(`Welcome${result.customer.name ? `, ${result.customer.name.split(" ")[0]}` : ""}!`);
+      notify(bootstrapAdmin
+        ? "CRM administrator created."
+        : `Welcome${result.customer.name ? `, ${result.customer.name.split(" ")[0]}` : ""}!`);
     } catch (error) { notify((error as Error).message); }
   };
 
   const googleSignIn = async () => {
-    if (firebaseAuthConfigured && firebaseAuth) {
-      await signInWithPopup(firebaseAuth, googleAuthProvider);
-      const customer = await request<User>("/auth/me");
-      setUser(customer);
-      await refresh(customer);
-      closeRouteModal();
-      notify("Welcome! You’re signed in with Google.");
-      return;
-    }
     const config = await request<{ configured: boolean }>("/auth/google/config");
     if (!config.configured) {
       notify("Google sign-in needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the API environment.");
@@ -781,7 +751,7 @@ function App() {
             <div className="section-heading">
               <div><span className="eyebrow"><span className="eyebrow-line" /> THE GOOD STUFF</span><h2>Find your <em>everyday.</em></h2></div>
               <div className="collection-tools">
-                <div className="search-field"><Search size={16} /><input id="product-search" aria-label="Search products" placeholder="Find something lovely" value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>Ctrl/⌘ K</kbd></div>
+                <form className="search-field" onSubmit={(event) => { event.preventDefault(); goToSection("collection", true); }}><Search size={16} /><input id="product-search" aria-label="Search products" placeholder="Find something lovely" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="submit" aria-label="Show search results" title="Search"><ArrowRight size={14} /></button></form>
                 <button className="filter-button" aria-label="Product filters"><SlidersHorizontal size={17} /></button>
               </div>
             </div>
@@ -824,17 +794,31 @@ function StoreHeader({ cartCount, cartFlying, user, products, loading, categorie
   const [productsOpen, setProductsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const productsTriggerRef = useRef<HTMLButtonElement>(null);
-  const productsBackRef = useRef<HTMLButtonElement>(null);
-  const categoryProducts = activeCategory ? products.filter((product) => product.category === activeCategory) : [];
-  const closeProductsMenu = () => { setProductsOpen(false); setActiveCategory(null); };
-  useEffect(() => {
-    if (productsOpen && activeCategory) productsBackRef.current?.focus();
-  }, [productsOpen, activeCategory]);
+  const productsCloseTimerRef = useRef<number | null>(null);
+  const selectedCategory = activeCategory ?? categories[0] ?? null;
+  const categoryProducts = selectedCategory ? products.filter((product) => product.category === selectedCategory) : [];
+  const cancelProductsMenuClose = () => {
+    if (productsCloseTimerRef.current !== null) window.clearTimeout(productsCloseTimerRef.current);
+    productsCloseTimerRef.current = null;
+  };
+  const openProductsMenu = () => {
+    cancelProductsMenuClose();
+    setProductsOpen(true);
+  };
+  const closeProductsMenu = () => {
+    cancelProductsMenuClose();
+    setProductsOpen(false);
+    setActiveCategory(null);
+  };
+  const scheduleProductsMenuClose = () => {
+    cancelProductsMenuClose();
+    productsCloseTimerRef.current = window.setTimeout(closeProductsMenu, 220);
+  };
   return <header className="store-header">
     <button className="mobile-menu" aria-label="Open shopping menu" onClick={onMenu}><Menu size={19} /><span>Menu</span></button>
     <nav className="header-side header-nav" aria-label="Main navigation">
       <button onClick={onHome}>Home</button>
-      <div className="products-nav" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProductsMenu(); }} onKeyDown={(event) => {
+      <div className="products-nav" onMouseEnter={openProductsMenu} onMouseLeave={scheduleProductsMenuClose} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProductsMenu(); }} onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
@@ -842,22 +826,30 @@ function StoreHeader({ cartCount, cartFlying, user, products, loading, categorie
         else closeProductsMenu();
         productsTriggerRef.current?.focus();
       }}>
-        <button ref={productsTriggerRef} className={productsOpen ? "open" : ""} aria-expanded={productsOpen} aria-controls="products-menu" onClick={() => { if (productsOpen) closeProductsMenu(); else { setActiveCategory(null); setProductsOpen(true); } }}>Products <ChevronDown size={13} /></button>
-        {productsOpen && <div className="products-menu" id="products-menu">
-          <div className="products-menu-heading"><span className="products-menu-title">{activeCategory ? `SHOP ${activeCategory.toUpperCase()}` : "SHOP BY CATEGORY"}</span><button className="products-menu-all" onClick={() => { closeProductsMenu(); onProducts(); }}>All products <ArrowRight size={13} /></button></div>
+        <button ref={productsTriggerRef} className={productsOpen ? "open" : ""} aria-expanded={productsOpen} aria-controls="products-menu" onClick={(event) => {
+          if (event.detail === 0 && productsOpen) closeProductsMenu();
+          else openProductsMenu();
+        }}>Products <ChevronDown size={13} /></button>
+        {productsOpen && <div className="products-menu" id="products-menu" onMouseEnter={cancelProductsMenuClose}>
+          <div className="products-menu-heading"><div><span className="products-menu-title">THE GOOD STUFF</span><strong>Shop the collection</strong></div><button className="products-menu-all" onClick={() => { closeProductsMenu(); onProducts(); }}>All products <ArrowRight size={13} /></button></div>
           <div className="products-menu-content" aria-live="polite">
-            {activeCategory ? <div className="products-menu-items" key={activeCategory}>
-              <button ref={productsBackRef} type="button" className="products-menu-back" aria-label="Back to product categories" onClick={() => { setActiveCategory(null); productsTriggerRef.current?.focus(); }}><ChevronLeft size={13} /> All categories</button>
-              <div className="products-menu-list-heading"><strong>{activeCategory}</strong><span>{categoryProducts.length} {categoryProducts.length === 1 ? "item" : "items"}</span></div>
-              {categoryProducts.length ? categoryProducts.map((product) => <button type="button" className="products-menu-item" key={product.id} onClick={() => { closeProductsMenu(); onProduct(product); }}>
-                <span><b>{product.name}</b><small>From {money(product.price)}</small></span>
-                <ArrowUpRight size={13} />
-              </button>) : <span className="products-menu-empty">{loading ? "Loading products…" : "No products in this category yet."}</span>}
-            </div> : <div className="products-menu-categories" role="group" aria-label="Product categories">
-              {categories.map((item) => <button type="button" key={item} onClick={() => setActiveCategory(item)}>
-                <span><b>{item}</b><small>{products.filter((product) => product.category === item).length} products</small></span><ChevronRight size={13} />
+            <div className="products-menu-categories" role="group" aria-label="Product categories">
+              <span className="products-menu-side-label">BROWSE CATEGORIES</span>
+              {categories.map((item) => <button type="button" key={item} className={selectedCategory === item ? "active" : ""} aria-pressed={selectedCategory === item} onMouseEnter={() => setActiveCategory(item)} onFocus={() => setActiveCategory(item)} onClick={() => setActiveCategory(item)}>
+                <span><b>{item}</b><small>{products.filter((product) => product.category === item).length} products</small></span><ChevronRight size={14} />
               </button>)}
-            </div>}
+              <div className="products-menu-note"><span>SMALL-BATCH · MADE WITH CARE</span><strong>Tradition in every bite.</strong></div>
+            </div>
+            <div className="products-menu-items" key={selectedCategory ?? "empty"}>
+              {selectedCategory ? <>
+                <div className="products-menu-list-heading"><span><small>EXPLORE</small><strong>{selectedCategory}</strong></span><span>{categoryProducts.length} {categoryProducts.length === 1 ? "item" : "items"}</span></div>
+                {categoryProducts.length ? categoryProducts.map((product) => <button type="button" className="products-menu-item" key={product.id} onClick={() => { closeProductsMenu(); onProduct(product); }}>
+                  <img src={product.image} alt="" loading="lazy" />
+                  <span><b>{product.name}</b><small>From {money(product.price)}</small></span>
+                  <ArrowUpRight size={14} />
+                </button>) : <span className="products-menu-empty">{loading ? "Loading products…" : "No products in this category yet."}</span>}
+              </> : <span className="products-menu-empty">{loading ? "Loading categories…" : "No product categories yet."}</span>}
+            </div>
           </div>
         </div>}
       </div>
@@ -1295,7 +1287,7 @@ function AccountForm({ user, onSubmit, onLogout, onGoogleSignIn, notify, default
       {!crmMode && mode === "signup" && <label>Phone number<input name="phone" type="tel" required placeholder="+1 555 123 4567" autoComplete="tel" /></label>}
       <label>Password<input name="password" type="password" required minLength={crmMode ? undefined : 8} placeholder={crmMode ? "Enter your CRM password" : "At least 8 characters"} autoComplete={mode === "signup" ? "new-password" : "current-password"} /></label>
       {!crmMode && mode === "signup" && <label>Re-enter password<input name="confirmPassword" type="password" required minLength={8} placeholder="Enter your password again" autoComplete="new-password" /></label>}
-      {((crmMode && firebaseAuthConfigured) || (!crmMode && mode === "login")) && <label>{crmMode ? "First-time admin setup key" : "CRM admin setup key"} <span className="optional">(store owner only)</span><input name="adminSetupKey" type="password" autoComplete="off" placeholder="Leave blank to sign in" /></label>}
+      {(crmMode || mode === "login") && <label>{crmMode ? "First-time admin setup key" : "CRM admin setup key"} <span className="optional">(store owner only)</span><input name="adminSetupKey" type="password" autoComplete="off" placeholder="Leave blank to sign in" /></label>}
       <button className="button button-dark full-button">{crmMode ? "Sign in to CRM" : mode === "signup" ? "Sign up" : "Sign in"} <ArrowRight size={15} /></button>
     </form>
     {!crmMode && <p className="switch-mode">{mode === "signup" ? "Already found us before?" : "New around here?"} <button onClick={() => setMode(mode === "signup" ? "login" : "signup")}>{mode === "signup" ? "Sign in" : "Create an account"}</button></p>}

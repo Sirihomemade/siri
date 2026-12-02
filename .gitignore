@@ -3,6 +3,7 @@ dist/
 shfui/dist/
 shfapi/server/data.json
 shfapi/server/data.json.tmp
+shfapi/backups/
 *.tsbuildinfo
 .env
 .env.*
