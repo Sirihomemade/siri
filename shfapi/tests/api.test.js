@@ -8,10 +8,49 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { createFirestoreStorage } from "../server/firestore-storage.js";
+import { migrateInlineImagesToStorage, storeProductImage } from "../server/firebase-media.js";
 import { resolveOracleConnectString, resolveOraclePrivilege } from "../server/oracle-storage.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+class MemoryFirestore {
+  constructor() {
+    this.collections = new Map();
+  }
+
+  collection(name) {
+    if (!this.collections.has(name)) this.collections.set(name, new Map());
+    const records = this.collections.get(name);
+    return {
+      doc: (id) => ({
+        id,
+        records,
+        get: async () => ({ exists: records.has(id), data: () => records.get(id) }),
+        set: async (value) => records.set(id, value),
+        delete: async () => records.delete(id),
+      }),
+      get: async () => ({
+        docs: [...records.entries()].map(([id, value]) => ({
+          id,
+          data: () => value,
+          ref: { id, records },
+        })),
+        empty: records.size === 0,
+      }),
+      limit: () => ({ get: async () => ({ empty: records.size === 0 }) }),
+    };
+  }
+
+  bulkWriter() {
+    return {
+      set: (reference, value) => reference.records.set(reference.id, value),
+      delete: (reference) => reference.records.delete(reference.id),
+      close: async () => {},
+    };
+  }
+}
 
 async function availablePort() {
   const listener = net.createServer();
@@ -43,6 +82,64 @@ async function call(baseUrl, route, options = {}) {
   const body = response.status === 204 ? null : await response.json();
   return { response, body };
 }
+
+test("Firestore persistence preserves records without legacy password hashes", async () => {
+  const firestore = new MemoryFirestore();
+  const storage = createFirestoreStorage(firestore);
+  await storage.save({
+    products: [{ id: "p-1", name: "Pickle", image: "https://example.test/pickle.jpg" }],
+    customers: [{ id: "c-1", email: "customer@example.test", passwordHash: "legacy-hash" }],
+    adminUsers: [{ id: "a-1", username: "owner", passwordHash: "legacy-hash" }],
+    orders: [{ id: "o-1", items: [{ productId: "p-1", quantity: 1 }] }],
+    payments: [],
+    supportTickets: [],
+    productSearches: [],
+    catalogVersion: "v1",
+  });
+  const loaded = await storage.load();
+  assert.equal(loaded.products[0].id, "p-1");
+  assert.equal(loaded.customers[0].email, "customer@example.test");
+  assert.equal("passwordHash" in firestore.collections.get("customers").get("c-1"), false);
+  assert.equal("passwordHash" in firestore.collections.get("adminUsers").get("a-1"), false);
+  assert.equal(loaded.orders[0].items[0].quantity, 1);
+  assert.equal(loaded.catalogVersion, "v1");
+  assert.equal(await storage.isEmpty(), false);
+});
+
+test("Firebase product image upload stores content and returns a download URL", async () => {
+  let uploaded;
+  const bucket = {
+    name: "siri-daa91.firebasestorage.app",
+    file: (name) => ({
+      save: async (content, options) => { uploaded = { name, content, options }; },
+    }),
+  };
+  const image = await storeProductImage(bucket, "p-1", "data:image/png;base64,aGVsbG8=");
+  assert.match(image, /^https:\/\/firebasestorage\.googleapis\.com\//);
+  assert.equal(uploaded.content.toString(), "hello");
+  assert.equal(uploaded.options.metadata.contentType, "image/png");
+  await assert.rejects(() => storeProductImage(bucket, "p-1", "data:image/svg+xml;base64,PHN2Zz4="), /JPEG, PNG, WebP, or GIF/);
+});
+
+test("Oracle image migration externalizes product and order images and reuses duplicate uploads", async () => {
+  const uploads = [];
+  const bucket = {
+    name: "siri-daa91.firebasestorage.app",
+    file: (name) => ({
+      save: async (content, options) => uploads.push({ name, content, options }),
+    }),
+  };
+  const image = "data:image/png;base64,aGVsbG8=";
+  const source = {
+    products: [{ id: "p-1", image }],
+    orders: [{ id: "o-1", items: [{ productId: "p-1", image }, { productId: "p-2", image: "https://example.test/image.png" }] }],
+  };
+  await migrateInlineImagesToStorage(bucket, source);
+  assert.equal(uploads.length, 1);
+  assert.match(source.products[0].image, /^https:\/\/firebasestorage\.googleapis\.com\//);
+  assert.equal(source.orders[0].items[0].image, source.products[0].image);
+  assert.equal(source.orders[0].items[1].image, "https://example.test/image.png");
+});
 
 test("Oracle connection configuration resolves service names and SYSDBA mode", () => {
   assert.equal(resolveOracleConnectString({

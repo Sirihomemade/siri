@@ -1,6 +1,6 @@
 # Siri's Home Foods
 
-A responsive storefront and store-operations workspace built with React, TypeScript, Vite, and an Express REST API. Oracle can be selected as the primary persistent store; JSON remains available for local development and tests. On first startup after this catalog update, the old product list is replaced by the sweets and pickle catalog while existing customers and orders are retained.
+A responsive storefront and store-operations workspace built with React, TypeScript, Vite, and an Express REST API. Firebase Authentication, Cloud Functions, Firestore, Storage, and Hosting are the production platform; JSON remains available for local development and tests. The legacy Oracle adapter is retained for migration and local transition only, not for the Firebase deployment. On first startup after this catalog update, the old product list is replaced by the sweets and pickle catalog while existing customers and orders are retained.
 
 The reusable brand lockup is available as scalable SVG artwork in `public/siris-home-foods-logo.svg`, with a light-on-dark variant at `public/siris-home-foods-logo-light.svg`. Use the same logo on the storefront, CRM, packaging, product labels, and apparel.
 
@@ -10,51 +10,55 @@ The reusable brand lockup is available as scalable SVG artwork in `public/siris-
 npm run setup
 ```
 
-For local development, copy the safe template and fill in local settings:
-
-```powershell
-Copy-Item .env.example .env
-npm run dev
-```
+For local development with the JSON-backed API, run `npm run dev`.
 
 Open [http://localhost:5173](http://localhost:5173). If that port is in use, Vite may choose `5174`; both local origins are allowed by the API. The Vite development server proxies `/api` requests to the API at `http://localhost:3001`.
-The UI and API now build and deploy separately. The shared `request` client uses `/api` locally; set `VITE_API_BASE_URL` to the deployed API base ending in `/api` when the UI and API have different origins. Set `VITE_API_PROXY_TARGET` to change the local Vite proxy target. The API's public URL for discovery and OpenAPI is `API_PUBLIC_URL`.
+The shared `request` client uses `/api`; Vite proxies it to the local API, and Firebase Hosting rewrites it to the Cloud Function in production. Set `VITE_API_PROXY_TARGET` only when changing the local proxy target.
 
 The endpoint index is available at [http://localhost:3001/api](http://localhost:3001/api), and the complete OpenAPI 3.1 document is at [http://localhost:3001/api/openapi.json](http://localhost:3001/api/openapi.json). The index returns each endpoint's method, access requirement, summary, and full URL.
 
 The storefront also has direct browser routes: `/home`, `/products`, `/products/:category`, `/product/:product-name`, `/story`, `/track-order`, `/account`, `/cart`, and `/checkout`. The CRM routes are `/crm`, `/crm/products`, `/crm/orders`, `/crm/customers`, and `/crm/login`. These page URLs are separate from the JSON API paths under `/api`.
 
-For local Oracle development, copy `.env.example` to the ignored root `.env` file and set `DB_DRIVER=oracle`. The local root environment is loaded by the API and Vite; project-specific templates are also available in `shfapi/` and `shfui/`. Provide Oracle and admin credentials through runtime environment variables or a secret manager; `.env` is ignored and should remain local-only. Use a dedicated application schema account with only the required object privileges; do not use `SYS`/`SYSDBA` for the application. Set `DB_DRIVER=json` to use JSON storage instead.
+## Firebase deployment
 
-For pre-production, deploy `shfui` and `shfapi` as separate services from the same repository, setting each service's root directory to its own folder. In `shfui`, run `npm ci && npm run build`, publish `dist/`, and set `VITE_API_BASE_URL` to the API's HTTPS URL ending in `/api`. In `shfapi`, run `npm ci` and start with `npm run start:prod`; configure `APP_ORIGINS` to include the UI origin and set `API_PUBLIC_URL` to the API's HTTPS URL ending in `/api`. Provide all credentials through the platform's environment/secrets settings, use a separate pre-production Oracle schema, and use provider test credentials. The API no longer serves the UI build. Use HTTPS and a unique CRM password of at least 12 characters.
+The Firebase target is `siri-daa91`. Production uses Firebase Hosting for the React SPA, one serialized Cloud Function for the Express API, Firestore for records, Firebase Authentication for customer/admin identities, and Firebase Storage for uploaded product images. The API uses the Admin SDK, so Firestore and Storage client rules deny direct client writes.
+
+1. In Firebase Console, enable Email/Password and Google under **Authentication → Sign-in method**. Add the Hosting domains to Authorized domains. Create the Firestore database and a Storage bucket in `asia-south1` before deploying; the database/bucket location cannot be changed later.
+2. Register a Firebase **Web app** and add `VITE_FIREBASE_API_KEY` and `VITE_FIREBASE_APP_ID` from that app to the root `.env`. Set `VITE_FIREBASE_PROJECT_ID=siri-daa91` and `VITE_FIREBASE_AUTH_DOMAIN=siri-daa91.firebaseapp.com` there as well. These `VITE_` values are public client settings, not service-account credentials.
+3. Use the same root `.env` for API settings, including `DB_DRIVER=firestore`, `FIREBASE_PROJECT_ID=siri-daa91`, and `FIREBASE_STORAGE_BUCKET` set to the bucket name shown in Firebase Console. The root `.env` is ignored by Git; never commit credentials or put secrets in `VITE_` variables.
+4. Install and authenticate the Firebase CLI (`npm install --global firebase-tools`, then `firebase login`). Set the required bootstrap secret with `firebase functions:secrets:set ADMIN_BOOTSTRAP_KEY`. Optional payment, shipping, email, WhatsApp, and AI integrations remain disabled until configured with Secret Manager and bound in `shfapi/server/function.js`.
+5. From the repository root, run `npm run deploy:firebase`. The deployment builds Hosting, runs API tests, and deploys Hosting, Cloud Functions, Firestore rules/indexes, and Storage rules. Firebase Functions requires a billing-enabled project.
+6. Open `/crm/login`, enter the admin email/password and bootstrap key once. After the first administrator is created, rotate `ADMIN_BOOTSTRAP_KEY` to a new random value (the Function still references this secret). The admin receives Firebase Auth's `admin` custom claim; never grant that claim from an email address alone.
+
+Cloud Function concurrency and instance count are limited to one because the existing API operates on a serialized in-memory data snapshot. This preserves current write semantics while moving persistence to Firestore; scale-out/transactional repository refactoring is a separate follow-up.
 
 ### CRM login credentials
 
-CRM username/password accounts are stored in the `siri_admin_users` table with an ID, username, salted `password_hash`, and creation time. To create the first administrator, set `ADMIN_BOOTSTRAP_KEY` in the API runtime environment, then send `POST /api/auth/admin/bootstrap` with `bootstrapKey`, `username`, `password`, and `confirmPassword`. The password must be 12-128 characters. Bootstrap works only while the table is empty; unset `ADMIN_BOOTSTRAP_KEY` after creating the account. Sign in through the existing `/api/auth/login` endpoint with that username and password. Never store or send plaintext passwords to the API database.
+Customer and administrator credentials are managed by Firebase Authentication. Firestore stores customer profiles, order records, products, payments, and support data, but never stores password hashes. The first Firebase administrator is created through `/api/auth/admin/bootstrap` with `bootstrapKey`, `email`, `name`, and a 12-128 character password; the bootstrap key must be stored as a Functions secret and rotated after setup.
 
 Run the API integration checks with `npm test`.
 
-## Oracle storage
+## Oracle-to-Firestore migration
 
-1. Create an Oracle service and a dedicated schema user with privileges to create and modify the application's tables. Do not use the `SYS` account for application data.
+Oracle access is not performed automatically. The importer requires an authorized Oracle connection and Firebase Application Default Credentials; configure the Oracle connection variables in the ignored root `.env`. Migrate before the API's first request seeds Firestore; the importer intentionally refuses to merge into a non-empty database. It also requires `--apply` and `FIRESTORE_MIGRATION_CONFIRM` to exactly match `FIREBASE_PROJECT_ID`.
 
-2. Set `DB_DRIVER=oracle`, `ORACLE_HOST`, `ORACLE_PORT`, `ORACLE_SERVICE_NAME`, `ORACLE_USER`, and `ORACLE_PASSWORD` as runtime environment variables or secret-manager values. `ORACLE_CONNECT_STRING` can be used instead of the host, port, and service name. Keep database credentials out of source control.
-3. Restart the API. It creates the required tables automatically. If those tables are empty, it imports the current `shfapi/server/data.json` (or the seed catalog) once; the JSON file is retained as a backup. When Oracle is configured, Oracle is the source of truth. Without Oracle settings, the app continues to use JSON.
-4. `ORACLE_PRIVILEGE=SYSDBA` is supported only with Oracle Client libraries (Thick mode) and is strongly discouraged for the app. Set `ORACLE_CLIENT_LIB_DIR` if the client libraries are not discoverable through `PATH`. Use an ordinary application schema account instead.
+Add `ORACLE_USER`, `ORACLE_PASSWORD`, and either `ORACLE_CONNECT_STRING` or `ORACLE_HOST`, `ORACLE_PORT`, and `ORACLE_SERVICE_NAME` to the root `.env`. Run `gcloud auth application-default login`, then a read-only count/dry run with `Set-Location shfapi; npm run migrate:oracle-to-firestore`. After verifying the destination project, set `$env:FIRESTORE_MIGRATION_CONFIRM='siri-daa91'` and run `npm run migrate:oracle-to-firestore -- --apply`. The script verifies collection counts and migrates inline product images to Firebase Storage. Back up Oracle and Firebase first; this does not delete or modify the Oracle source.
+
+Firebase Auth cannot import the application's existing scrypt hashes. Customer profiles and order history migrate, but customers must create Firebase Auth credentials with their existing email (verified email is required to link their old profile). Legacy admin hashes are not transferred; create the Firebase administrator through the one-time bootstrap flow. Do not reuse the Oracle password hashes as Firebase credentials.
 
 ### One-time migration from MySQL
 
-The application no longer uses MySQL at runtime. To preserve records from an existing MySQL deployment, stop the app, copy `shfapi/.env.migration.example` to the ignored root `.env.migration` file, and enter the old MySQL and destination Oracle connection settings there. Use a dedicated Oracle schema account. Run `Set-Location shfapi; npm run migrate:mysql-to-oracle`; the script reads the seven legacy tables, creates the Oracle schema, refuses to overwrite a non-empty Oracle schema, and verifies imported record counts. Keep a database backup and remove `.env.migration` after the migration. The old MySQL service remains unchanged.
+The application no longer uses MySQL at runtime. To preserve records from an existing MySQL deployment, stop the app and add the old MySQL connection settings (`MIGRATION_MYSQL_HOST`, `MIGRATION_MYSQL_USER`, `MIGRATION_MYSQL_PASSWORD`, and `MIGRATION_MYSQL_DATABASE`) to the root `.env`, along with the destination Oracle connection settings. Use a dedicated Oracle schema account. Run `Set-Location shfapi; npm run migrate:mysql-to-oracle`; the script reads the seven legacy tables, creates the Oracle schema, refuses to overwrite a non-empty Oracle schema, and verifies imported record counts. Remove the migration-only variables from `.env` after the migration. The old MySQL service remains unchanged.
 
 ## Payments and shipping
 
 The storefront checkout collects a recipient's first and last name, email, phone, street address, optional second address line and landmark, city, state/region, country, and postal code. Prices are recalculated from the server catalog. The API creates Razorpay orders, and only a captured payment with a valid HMAC signature can create a paid order. Stock is checked again after capture; if stock changed while payment was in progress, the API requests a refund instead of confirming an unavailable order.
 
-1. Create Razorpay **test-mode** API keys in the Razorpay dashboard and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in the ignored `.env` file. Never put the secret in a `VITE_*` variable or browser code. Use live credentials only after completing Razorpay onboarding and testing the production deployment.
-2. Configure a Razorpay webhook at `https://your-api.example/api/payments/razorpay/webhook`, subscribe to `payment.captured` and `payment.failed`, and store its signing secret as `RAZORPAY_WEBHOOK_SECRET`. The endpoint verifies the signature against the exact raw request body and confirms payment status with Razorpay before recording the event.
-3. Set `SHIPROCKET_EMAIL` and `SHIPROCKET_PASSWORD` in the API environment. These are used only by the server to obtain a Shiprocket token. Optionally set the pickup location, channel ID, and package dimensions from `shfapi/.env.example`.
+1. Create Razorpay **test-mode** API keys in the Razorpay dashboard. Store `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in Firebase Secret Manager and bind the secret names in `shfapi/server/function.js` before deploying. Never put a secret in a `VITE_*` variable or browser code.
+2. Configure a Razorpay webhook at `https://siri-daa91.web.app/api/payments/razorpay/webhook`, subscribe to `payment.captured` and `payment.failed`, and store its signing secret as `RAZORPAY_WEBHOOK_SECRET`. The endpoint verifies the signature against the exact raw request body and confirms payment status with Razorpay before recording the event.
+3. Store `SHIPROCKET_EMAIL` and `SHIPROCKET_PASSWORD` as Firebase secrets and bind them in `shfapi/server/function.js`. These are used only by the server to obtain a Shiprocket token. Configure pickup location, channel ID, and package dimensions as non-secret Function environment values.
 4. In the CRM Orders page, choose **Create shipment** for a paid order with shipping details. This creates the Shiprocket order; courier/AWB booking may still need to be completed in Shiprocket. Any returned HTTPS tracking link is shown to the customer in order tracking.
-5. Restart the API after changing environment variables. Provider integrations return a configuration error until credentials are set; checkout never falls back to an unpaid order.
+5. Redeploy the Function after changing secret bindings. Provider integrations return a configuration error until credentials are set; checkout never falls back to an unpaid order.
 
 Credentials pasted into chat, screenshots, source code, or a Vite variable should be treated as exposed: rotate them in the provider dashboards before use. Only the Razorpay public key ID is sent to the browser. Razorpay secret and Shiprocket credentials remain server-side.
 
@@ -68,19 +72,12 @@ Credentials pasted into chat, screenshots, source code, or a Vite variable shoul
 - Create Shiprocket shipments from paid orders in the admin Orders page and share available courier tracking links.
 - Manage catalog entries in the admin-only CRM, including 250g/500g INR prices, comparison price, pack inventory, category, description, badge, and image URL or local image upload.
 - Review order totals and update fulfillment states; view customers, order counts, and lifetime spend.
-- CRM access, catalog writes, and customer/order management require a signed-in administrator. CRM username/password accounts are stored in the `siri_admin_users` database table; the first account is created through the one-time API bootstrap route. Customer signup remains available from the storefront. The legacy `ADMIN_EMAIL` plus `ADMIN_SETUP_KEY` flow and verified Google admin sign-in remain available.
-- Customer passwords are stored as salted scrypt hashes. Bearer sessions expire after eight hours and are held in memory, so API restarts sign everyone out. The API applies request-size limits, login/payment rate limits, exact-origin CORS checks, and security headers. Use a durable session store and secure, HTTP-only cookies before production deployment.
+- CRM access, catalog writes, and customer/order management require a Firebase Auth ID token; admin access is based on a server-assigned Firebase custom claim. Customer signup and Google sign-in use Firebase Authentication.
+- Firebase Auth owns passwords and sessions. Firestore stores profile/order data without password hashes. The API applies request-size limits, login/payment rate limits, exact-origin CORS checks, and security headers.
 
 ## Google sign-in setup
 
-Manual email/password signup works without provider setup. To enable Google OAuth:
-
-1. Create a Google OAuth 2.0 Web application client in Google Cloud Console.
-2. Add `http://localhost:3001/api/auth/google/callback` as an authorized redirect URI for local development.
-3. Copy `.env.example` to `.env` and set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `ADMIN_EMAIL`. Set `GOOGLE_REDIRECT_URI` to the exact API callback URI registered with Google, `APP_ORIGIN` to the primary UI origin, and `APP_ORIGINS` to the allowed UI origins.
-4. Restart the API. In production, use HTTPS and a same-origin API or configure an appropriate reverse proxy for `/api`.
-
-The OAuth callback validates Google's signed identity through Google's token-info endpoint, checks the audience, issuer, expiration, and verified email, and exchanges a short-lived one-time code for the application session. Never commit OAuth credentials or `.env`.
+Enable the Google provider under Firebase Console → Authentication → Sign-in method and add the Firebase Hosting domain to Authorized domains. The UI uses Firebase's Google popup flow; no Google OAuth client secret is exposed to the API or browser source.
 
 ## REST endpoints
 
@@ -91,13 +88,11 @@ The OAuth callback validates Google's signed identity through Google's token-inf
 | GET, POST | `/api/products` | List or create products |
 | GET | `/api/products/:id` | Fetch one product |
 | PUT, PATCH, DELETE | `/api/products/:id` | Update or remove a product (administrator) |
-| POST | `/api/auth/register` | Create an email/password customer account |
-| POST | `/api/auth/login` | Sign in with email/password |
-| GET | `/api/auth/me` | Inspect the current session |
-| POST | `/api/auth/logout` | End the current session |
-| GET | `/api/auth/google/config` | Check whether Google sign-in is configured |
-| GET | `/api/auth/google`, `/api/auth/google/callback` | Start or complete Google OAuth |
-| POST | `/api/auth/google/exchange` | Redeem a one-time OAuth login code |
+| POST | `/api/auth/register` | Save a Firebase-authenticated customer profile |
+| POST | `/api/auth/login` | Legacy local JSON-mode sign-in; production uses Firebase Auth |
+| GET | `/api/auth/me` | Inspect or create the Firebase-authenticated profile |
+| POST | `/api/auth/logout` | Legacy local JSON-mode sign-out; production uses Firebase Auth |
+| POST | `/api/auth/admin/bootstrap` | Create the first Firebase admin (bootstrap secret required) |
 | GET, POST | `/api/customers` | List profiles or create a customer (administrator) |
 | GET, PUT, PATCH | `/api/customers/:id` | Read or update an own profile, or any profile as administrator |
 | DELETE | `/api/customers/:id` | Remove a customer (administrator; administrator accounts are protected) |
@@ -121,7 +116,8 @@ Direct `POST /api/orders` is retained only for automated tests and returns `410 
 shfui/
   src/
     App.tsx        Storefront, account, checkout, and CRM UI
-    api-client.ts  Shared API URL and request helper
+    api-client.ts  API request helper with Firebase ID tokens
+    firebase.ts    Firebase Authentication client configuration
     main.tsx       React entry point
     styles.css     Responsive design system and motion
   public/          Static brand assets
@@ -130,13 +126,16 @@ shfui/
 shfapi/
   server/
     index.js       REST routes, validation, authentication, and persistence
-    oracle-storage.js Oracle schema, import, and persistence adapter
+    function.js    Firebase Cloud Functions HTTP entry point
+    firestore-storage.js Firestore persistence
+    firebase-media.js Product image upload handling
+    oracle-storage.js Oracle migration source reader
     data.json      Created at runtime; do not commit customer/order data
   tests/           API integration tests and provider mocks
-  scripts/         One-time database migration utilities
+  scripts/         Oracle-to-Firestore and legacy database migration utilities
   package.json     API-only dependencies and scripts
 ```
 
-The root `package.json` only orchestrates setup, local development, build, and tests. Run `npm run setup` once, then `npm run dev`; for deployment, configure each project independently.
+The root `package.json` orchestrates setup, local development, build, tests, and Firebase deployment. Run `npm run setup` once, then `npm run dev`.
 
-Payment and Shiprocket integrations require provider credentials and operational setup. Before accepting live orders, configure HTTPS, a dedicated least-privilege database account, durable sessions, backups, monitoring, and verified Razorpay webhooks/refund handling. Test every payment and fulfillment state in the provider sandboxes first.
+Payment and Shiprocket integrations require provider credentials and operational setup. Before accepting live orders, configure provider secrets, backups, monitoring, and verified Razorpay webhooks/refund handling. Test every payment and fulfillment state in provider sandboxes first.

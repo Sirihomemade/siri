@@ -1,30 +1,33 @@
 # SHFAPI
 
-The Express REST API, Oracle storage adapter, API integration tests, and database migration utility.
+The Express REST API is deployed as the `api` Firebase Cloud Function in `asia-south1`. Production persistence uses Firestore and Firebase Authentication; the Admin SDK accesses Firestore and Storage. JSON storage is retained for local development and tests. The legacy Oracle adapter remains available for a local transition, while Oracle and MySQL drivers are development dependencies for migration tools.
 
-## Local development
+## Local development and tests
 
-Run both projects from the repository root with `npm run dev`. The API listens on port 3001. Its local configuration can be loaded from the repository `.env` or `shfapi/.env`.
+Run both projects from the repository root with `npm run dev`. The API listens on port 3001. Without `DB_DRIVER`, Firebase project settings, or Oracle credentials, it uses the local JSON file. Run `npm test` from this folder to execute the API integration and adapter tests.
 
-## Build, test, and deploy
+For local Firebase development, set `DB_DRIVER=firestore`, `FIREBASE_PROJECT_ID`, and the `VITE_FIREBASE_*` Web app values in the ignored root `.env`. Authenticate Firebase Admin with Application Default Credentials or the Firestore emulator. Never commit service-account credentials.
+
+## Firebase runtime setup
+
+Create the Firestore database and Storage bucket in `asia-south1`, enable Email/Password and Google Authentication, and configure `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`, `DB_DRIVER=firestore`, and `FIREBASE_STORAGE_BUCKET` in the ignored root `.env`. `firebase.json` deploys the Hosting SPA, API Function, Firestore rules/indexes, and Storage rules. The Firestore rules deny direct client access; the Storage rules allow reads only for product images and deny client writes.
+
+The bootstrap endpoint requires the `ADMIN_BOOTSTRAP_KEY` Functions secret. Optional provider secrets (Razorpay, Shiprocket, Resend, WhatsApp, and OpenAI) must be added to Secret Manager and to the `secrets` list in `server/function.js` before deployment. Redeploy after changing secret bindings. The API fails closed when provider integrations are not configured.
+
+The Function is limited to one instance and one concurrent request because the current API uses a serialized in-memory data snapshot. Firestore collections are loaded at process startup and written as a serialized snapshot. Do not raise those limits without replacing that model with transactional per-entity operations.
+
+## Oracle-to-Firestore migration
+
+Configure a read-only Oracle source account and destination Firebase project in the ignored root `.env`, then run `gcloud auth application-default login`.
 
 ```powershell
-Set-Location shfapi
-npm ci
-npm test
-npm run start:prod
+npm run migrate:oracle-to-firestore
+$env:FIRESTORE_MIGRATION_CONFIRM = "siri-daa91"
+npm run migrate:oracle-to-firestore -- --apply
 ```
 
-Use Node.js 22 or newer. Configure the API's secrets through the host environment, including Oracle connection settings, provider keys, `API_PUBLIC_URL`, `APP_ORIGIN`, and `APP_ORIGINS`. Set `APP_ORIGINS` to the exact UI origin(s). The API serves JSON endpoints only; deploy SHFUI separately. Use a separate database schema and test-mode provider keys for pre-production.
+The first run is a dry run. The apply run refuses a non-empty Firestore database and requires the confirmation value to exactly match `FIREBASE_PROJECT_ID`; it verifies imported counts and does not change Oracle. Inline product images are uploaded to Firebase Storage. Existing scrypt password hashes are intentionally discarded: customers must register again with a verified email, and the first Firebase admin must be bootstrapped separately.
 
-The API endpoint index is available at `/api`, with OpenAPI at `/api/openapi.json`. The one-time MySQL-to-Oracle importer is available as `npm run migrate:mysql-to-oracle`.
+The legacy MySQL-to-Oracle tool remains available as `npm run migrate:mysql-to-oracle`; it reads settings from the root `.env`.
 
-## Automatic payment, shipping, and notifications
-
-Razorpay payment verification checks the provider's captured payment before placing an order. A successful order automatically creates the order in the connected Shiprocket account, assigns an AWB, and requests courier pickup. Shiprocket webhooks append timestamped carrier locations and scans to the order history; customers can also refresh live scans from the tracking page using an order number or AWB and their checkout email.
-
-Configure `SHIPROCKET_EMAIL` and `SHIPROCKET_PASSWORD` with credentials for a Shiprocket API user (created under Settings → API), plus `SHIPROCKET_WEBHOOK_SECRET`. The API user needs order-creation, AWB, pickup, and buyer-details access. Set `SHIPROCKET_PICKUP_LOCATION` to the exact pickup-location name in the Shiprocket dashboard (it defaults to `Primary`). In Shiprocket, register `https://<API_PUBLIC_URL>/orders/carrier-webhook` under Settings → API → Webhooks, enable it, and set the security token to the same secret. Shiprocket rejects callback URLs containing words such as `shiprocket`, so use the `/orders/carrier-webhook` path exactly. The API validates the `x-api-key` header and saves each scan's carrier status, location, and timestamp. Live tracking refresh uses Shiprocket's `GET /courier/track/awb/{awb_code}` API and requires an AWB to have been assigned.
-
-For automatic WhatsApp messages, configure `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_API_VERSION`, `WHATSAPP_ORDER_TEMPLATE`, `WHATSAPP_STATUS_TEMPLATE`, and `ADMIN_WHATSAPP_NUMBER`. The order template must be an approved WhatsApp Cloud API template with six body parameters in this order: order number, customer, items, total, status, tracking details. The status template must have four: order number, status, latest location, tracking details. Customer messages go to the checkout phone number. Only message customers who have opted in to WhatsApp notifications. `WHATSAPP_LANGUAGE_CODE` defaults to `en_US`. Email notifications continue to use Resend when configured.
-
-The storefront records searches only when they match one or more catalog products. Search analytics retain a one-way hash of a random browser ID (not an account identity), matched product names, and aggregate counts for the last 30 days. The CRM Overview displays searches and approximate unique-browser counts; unmatched free-text queries are not stored.
+The API endpoint index is available at `/api`, with OpenAPI at `/api/openapi.json`. Payment and shipping integrations require their own provider accounts, secrets, webhook setup, and test-mode validation before live traffic.

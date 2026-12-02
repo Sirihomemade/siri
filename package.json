@@ -7,7 +7,8 @@
     "dev": "concurrently -k -n SHFAPI,SHFUI \"cd shfapi && npm run dev\" \"cd shfui && npm run dev\"",
     "build": "cd shfui && npm run build",
     "test": "cd shfapi && npm test",
-    "start:api": "cd shfapi && npm run start:prod"
+    "start:api": "cd shfapi && npm start",
+    "deploy:firebase": "firebase deploy --project siri-daa91"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

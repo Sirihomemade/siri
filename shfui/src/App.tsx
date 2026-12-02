@@ -6,6 +6,16 @@ import {
   ShoppingBag, SlidersHorizontal, Sparkles, Star, UserRound, Users, X,
 } from "lucide-react";
 import { apiUrl, request } from "./api-client";
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from "firebase/auth";
+import { firebaseAuth, firebaseAuthConfigured, googleAuthProvider } from "./firebase";
 
 type Product = {
   id: string; name: string; category: string; price: number; price500: number; compareAt: number | null;
@@ -222,6 +232,19 @@ function App() {
 
   useEffect(() => {
     refresh().catch((error: Error) => setToast(error.message)).finally(() => setLoading(false));
+    if (firebaseAuthConfigured && firebaseAuth) {
+      return onAuthStateChanged(firebaseAuth, (currentUser) => {
+        if (!currentUser) {
+          setUser(null);
+          return;
+        }
+        request<User>("/auth/me").then((nextUser) => {
+          setUser(nextUser);
+          if (nextUser.role === "admin") return refresh(nextUser);
+          return undefined;
+        }).catch((error: Error) => setToast(error.message));
+      });
+    }
     const googleCode = new URLSearchParams(window.location.search).get("google_code");
     if (googleCode) {
       window.history.replaceState({}, "", window.location.pathname);
@@ -436,8 +459,17 @@ function App() {
   const openCheckout = () => navigateTo("/checkout");
   const logout = async () => {
     let message = "You have been signed out.";
-    try { await request("/auth/logout", { method: "POST" }); }
-    catch (error) { message = `Signed out locally, but server logout failed: ${(error as Error).message}`; }
+    try {
+      if (firebaseAuthConfigured && firebaseAuth) await signOut(firebaseAuth);
+      else await request("/auth/logout", { method: "POST" });
+    }
+    catch (error) {
+      if (firebaseAuthConfigured) {
+        notify(`Could not sign out: ${(error as Error).message}`);
+        return;
+      }
+      message = `Signed out locally, but server logout failed: ${(error as Error).message}`;
+    }
     localStorage.removeItem("northstar-token");
     setUser(null);
     navigateTo("/home");
@@ -634,8 +666,10 @@ function App() {
     const form = new FormData(event.currentTarget);
     const mode = String(form.get("mode"));
     const username = String(form.get("username") || "").trim();
+    const email = String(form.get("email") || username).trim().toLowerCase();
     const password = String(form.get("password") || "");
     const confirmPassword = String(form.get("confirmPassword") || "");
+    const adminSetupKey = String(form.get("adminSetupKey") || "");
     const payload = mode === "signup" ? {
       firstName: String(form.get("firstName") || ""),
       lastName: String(form.get("lastName") || ""),
@@ -656,6 +690,53 @@ function App() {
       return;
     }
     try {
+      if (firebaseAuthConfigured && firebaseAuth) {
+        if (mode === "signup") {
+          const firstName = String(form.get("firstName") || "").trim();
+          const lastName = String(form.get("lastName") || "").trim();
+          const phone = String(form.get("phone") || "").trim();
+          const credential = await createUserWithEmailAndPassword(firebaseAuth, email, password);
+          await updateProfile(credential.user, { displayName: `${firstName} ${lastName}` });
+          await sendEmailVerification(credential.user);
+          let result: { customer: User };
+          try {
+            result = await request<{ customer: User }>("/auth/register", {
+              method: "POST",
+              body: JSON.stringify({ firstName, lastName, email, phone }),
+            });
+          } catch (error) {
+            await signOut(firebaseAuth);
+            if ((error as Error).message.includes("Verify your email address")) {
+              throw new Error("We sent a verification link. Verify your email, then sign in to link your previous account.");
+            }
+            throw error;
+          }
+          setUser(result.customer);
+          await refresh(result.customer);
+          closeRouteModal();
+          notify("Account created. Please verify your email address.");
+          return;
+        }
+        if (adminSetupKey) {
+          await request<{ customer: User }>("/auth/admin/bootstrap", {
+            method: "POST",
+            body: JSON.stringify({
+              bootstrapKey: adminSetupKey,
+              email,
+              name: String(form.get("name") || email.split("@")[0]),
+              password,
+              confirmPassword: password,
+            }),
+          });
+        }
+        await signInWithEmailAndPassword(firebaseAuth, email, password);
+        const customer = await request<User>("/auth/me");
+        setUser(customer);
+        await refresh(customer);
+        closeRouteModal();
+        notify(`Welcome${customer.name ? `, ${customer.name.split(" ")[0]}` : ""}!`);
+        return;
+      }
       const result = await request<{ customer: User; token: string }>(mode === "signup" ? "/auth/register" : "/auth/login", {
         method: "POST", body: JSON.stringify(payload),
       });
@@ -665,6 +746,24 @@ function App() {
       closeRouteModal();
       notify(`Welcome${result.customer.name ? `, ${result.customer.name.split(" ")[0]}` : ""}!`);
     } catch (error) { notify((error as Error).message); }
+  };
+
+  const googleSignIn = async () => {
+    if (firebaseAuthConfigured && firebaseAuth) {
+      await signInWithPopup(firebaseAuth, googleAuthProvider);
+      const customer = await request<User>("/auth/me");
+      setUser(customer);
+      await refresh(customer);
+      closeRouteModal();
+      notify("Welcome! You’re signed in with Google.");
+      return;
+    }
+    const config = await request<{ configured: boolean }>("/auth/google/config");
+    if (!config.configured) {
+      notify("Google sign-in needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the API environment.");
+      return;
+    }
+    window.location.assign(apiUrl("/auth/google"));
   };
 
   return (
@@ -709,7 +808,7 @@ function App() {
       {modal === "cart" && <CartDrawer cart={cart} subtotal={subtotal} onClose={closeRouteModal} onQuantity={changeQuantity} onCheckout={openCheckout} />}
       {modal === "checkout" && <ModalShell title="A good choice." onClose={() => { if (!checkoutBusy) closeRouteModal(); }}><CheckoutForm user={user} busy={checkoutBusy} onSubmit={checkout} /></ModalShell>}
       {modal === "contact" && <ModalShell title="We’re here to help." onClose={() => setModal(null)}><ContactDetails /></ModalShell>}
-      {modal === "account" && <ModalShell title={user ? `Hello, ${user.name.split(" ")[0]}.` : page !== "shop" && page !== "tracking" ? "CRM sign in." : "Come on in."} onClose={closeRouteModal}><AccountForm user={user} onSubmit={accountSubmit} onLogout={logout} notify={notify} defaultMode={page === "shop" ? "signup" : "login"} crmMode={page !== "shop" && page !== "tracking"} /></ModalShell>}
+      {modal === "account" && <ModalShell title={user ? `Hello, ${user.name.split(" ")[0]}.` : page !== "shop" && page !== "tracking" ? "CRM sign in." : "Come on in."} onClose={closeRouteModal}><AccountForm user={user} onSubmit={accountSubmit} onLogout={logout} onGoogleSignIn={googleSignIn} notify={notify} defaultMode={page === "shop" ? "signup" : "login"} crmMode={page !== "shop" && page !== "tracking"} /></ModalShell>}
       {modal === "product" && <ModalShell title={editingProduct ? "Make it yours." : "A new good thing."} onClose={() => { setModal(null); setEditingProduct(null); }} wide><ProductForm product={editingProduct} onSubmit={saveProduct} onCancel={() => { setModal(null); setEditingProduct(null); }} /></ModalShell>}
       {modal === "add-to-bag" && selectedProduct && <ModalShell title={selectedProduct.name} onClose={closeRouteModal}><ProductOptions product={selectedProduct} size={selectedSize} quantity={selectedQuantity} available={Math.max(0, selectedProduct.stock - cart.filter((line) => line.product.id === selectedProduct.id).reduce((total, line) => total + line.quantity, 0))} onSizeChange={setSelectedSize} onQuantityChange={setSelectedQuantity} onAdd={() => addToCart(selectedProduct, selectedSize, selectedQuantity)} /></ModalShell>}
       {cartFlight && <div className="bag-flight" aria-hidden="true" onAnimationEnd={() => setCartFlight(null)} style={{ left: cartFlight.left, top: cartFlight.top, width: cartFlight.width, height: cartFlight.height, "--fly-x": `${cartFlight.deltaX}px`, "--fly-y": `${cartFlight.deltaY}px` } as CartFlightStyle}><img src={cartFlight.image} alt="" /></div>}
@@ -1180,29 +1279,23 @@ function SupportChat({ user }: { user: User | null }) {
   </div>;
 }
 
-function AccountForm({ user, onSubmit, onLogout, notify, defaultMode, crmMode }: { user: User | null; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onLogout: () => void; notify: (message: string) => void; defaultMode: "login" | "signup"; crmMode: boolean }) {
+function AccountForm({ user, onSubmit, onLogout, onGoogleSignIn, notify, defaultMode, crmMode }: { user: User | null; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onLogout: () => void; onGoogleSignIn: () => Promise<void>; notify: (message: string) => void; defaultMode: "login" | "signup"; crmMode: boolean }) {
   const [mode, setMode] = useState<"login" | "signup">(defaultMode);
   if (user) return <div className="account-signed-in"><span className="account-avatar">{user.name.slice(0, 1)}</span><strong>{user.name}</strong><span>{user.email}</span><button className="outline-button signout-button" onClick={onLogout}><LogOut size={15} /> Sign out</button></div>;
   return <>
     <p className="modal-intro">{crmMode ? "Sign in to manage your products, orders, and customers." : "A more personal kind of good thing. Keep track of your orders and little finds."}</p>
     {!crmMode && <>
-      <button className="google-button" onClick={async () => {
-      try {
-        const config = await request<{ configured: boolean }>("/auth/google/config");
-        if (!config.configured) { notify("Google sign-in needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the API environment."); return; }
-        window.location.assign(apiUrl("/auth/google"));
-      } catch (error) { notify((error as Error).message); }
-      }}><GoogleMark /> Continue with Google</button>
+      <button className="google-button" onClick={() => onGoogleSignIn().catch((error: Error) => notify(error.message))}><GoogleMark /> Continue with Google</button>
       <div className="form-separator"><span /> or with your email <span /></div>
     </>}
     <form className="stack-form" onSubmit={onSubmit}>
       <input type="hidden" name="mode" value={mode} />
-      {crmMode ? <label>Username or admin email<input name="username" required autoComplete="username" placeholder="CRM username or admin email" /></label> : mode === "signup" && <div className="two-fields account-name-fields"><label>First name<input name="firstName" required autoComplete="given-name" /></label><label>Last name<input name="lastName" required autoComplete="family-name" /></label></div>}
+      {crmMode ? <label>Admin email<input name="email" type="email" required autoComplete="username" placeholder="owner@example.com" /></label> : mode === "signup" && <div className="two-fields account-name-fields"><label>First name<input name="firstName" required autoComplete="given-name" /></label><label>Last name<input name="lastName" required autoComplete="family-name" /></label></div>}
       {!crmMode && <label>Email address<input name="email" type="email" required placeholder="you@example.com" autoComplete="email" /></label>}
       {!crmMode && mode === "signup" && <label>Phone number<input name="phone" type="tel" required placeholder="+1 555 123 4567" autoComplete="tel" /></label>}
       <label>Password<input name="password" type="password" required minLength={crmMode ? undefined : 8} placeholder={crmMode ? "Enter your CRM password" : "At least 8 characters"} autoComplete={mode === "signup" ? "new-password" : "current-password"} /></label>
       {!crmMode && mode === "signup" && <label>Re-enter password<input name="confirmPassword" type="password" required minLength={8} placeholder="Enter your password again" autoComplete="new-password" /></label>}
-      {!crmMode && mode === "login" && <label>CRM admin setup key <span className="optional">(store owner only)</span><input name="adminSetupKey" type="password" autoComplete="off" placeholder="Leave blank for customer sign-in" /></label>}
+      {((crmMode && firebaseAuthConfigured) || (!crmMode && mode === "login")) && <label>{crmMode ? "First-time admin setup key" : "CRM admin setup key"} <span className="optional">(store owner only)</span><input name="adminSetupKey" type="password" autoComplete="off" placeholder="Leave blank to sign in" /></label>}
       <button className="button button-dark full-button">{crmMode ? "Sign in to CRM" : mode === "signup" ? "Sign up" : "Sign in"} <ArrowRight size={15} /></button>
     </form>
     {!crmMode && <p className="switch-mode">{mode === "signup" ? "Already found us before?" : "New around here?"} <button onClick={() => setMode(mode === "signup" ? "login" : "signup")}>{mode === "signup" ? "Sign in" : "Create an account"}</button></p>}
@@ -1230,7 +1323,7 @@ function ProductForm({ product, onSubmit, onCancel }: { product: Product | null;
   const fileChanged = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) { setImageError("Choose an image file."); return; }
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) { setImageError("Choose a JPEG, PNG, WebP, or GIF image."); return; }
     if (file.size > 5 * 1024 * 1024) { setImageError("Images must be smaller than 5 MB."); return; }
     setImageError("");
     const reader = new FileReader();
@@ -1260,7 +1353,7 @@ function ProductForm({ product, onSubmit, onCancel }: { product: Product | null;
           <label className="upload-target">{image ? <img src={image} alt="Product preview" onError={() => setImageError("This image could not be previewed.")} /> : <div className="upload-prompt"><span><Plus size={17} /></span><strong>Drop an image here</strong><small>or browse from your device</small></div>}<input type="file" accept="image/*" onChange={fileChanged} /></label>
         </div>
         <label className="image-url-field">Or paste an image URL<input value={image.startsWith("data:") ? "" : image} onChange={(event) => { setImage(event.target.value); setImageError(""); }} placeholder="https://..." /></label>
-        <small className="image-help">JPG, PNG, or WebP · up to 5 MB</small>
+        <small className="image-help">JPEG, PNG, WebP, or GIF · up to 5 MB</small>
         {imageError && <span className="field-error">{imageError}</span>}
       </div>
     </div>

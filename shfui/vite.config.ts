@@ -6,13 +6,10 @@ import { fileURLToPath } from "node:url";
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = path.resolve(projectRoot, "..");
 export default defineConfig(({ mode }) => {
-  const env = {
-    ...loadEnv(mode, workspaceRoot, "VITE_"),
-    ...loadEnv(mode, projectRoot, "VITE_"),
-  };
+  const env = loadEnv(mode, workspaceRoot, "VITE_");
   return {
     root: projectRoot,
-    envDir: projectRoot,
+    envDir: workspaceRoot,
     plugins: [react()],
     define: Object.fromEntries(
       Object.entries(env).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)]),

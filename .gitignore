@@ -6,6 +6,3 @@ shfapi/server/data.json.tmp
 *.tsbuildinfo
 .env
 .env.*
-!.env.example
-!.env.production.example
-!.env.migration.example

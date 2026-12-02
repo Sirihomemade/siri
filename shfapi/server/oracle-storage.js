@@ -257,6 +257,12 @@ export function createOracleStorage(config) {
       const ticketResult = await connection.execute(`SELECT
         ticket_json AS "ticket_json"
         FROM siri_support_tickets ORDER BY id`, {}, { outFormat: oracledb.OUT_FORMAT_OBJECT });
+      const searchResult = await connection.execute(`SELECT
+        product_id AS "product_id", product_name AS "product_name",
+        search_date AS "search_date", visitor_hash AS "visitor_hash",
+        search_term AS "search_term", search_count AS "search_count",
+        last_searched_at AS "last_searched_at"
+        FROM siri_product_searches ORDER BY search_date, product_id`, {}, { outFormat: oracledb.OUT_FORMAT_OBJECT });
       const settingsResult = await connection.execute(`SELECT
         setting_value AS "setting_value"
         FROM siri_settings WHERE setting_key = :settingKey`, { settingKey: "catalogVersion" }, { outFormat: oracledb.OUT_FORMAT_OBJECT });
@@ -303,6 +309,15 @@ export function createOracleStorage(config) {
         orders,
         payments: paymentResult.rows.map((row) => JSON.parse(row.payment_json)),
         supportTickets: ticketResult.rows.map((row) => JSON.parse(row.ticket_json)),
+        productSearches: searchResult.rows.map((row) => ({
+          productId: row.product_id,
+          productName: row.product_name,
+          searchDate: row.search_date,
+          visitorHash: row.visitor_hash,
+          searchTerm: row.search_term,
+          searchCount: Number(row.search_count),
+          lastSearchedAt: row.last_searched_at,
+        })),
         catalogVersion: settingsResult.rows[0]?.setting_value || "",
       };
     });
