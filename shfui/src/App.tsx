@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import {
   ArrowDown, ArrowRight, ArrowUpRight, Box, Check, ChevronDown, ChevronLeft,
   ChevronRight, CircleHelp, CreditCard, Filter, Heart, LayoutDashboard,
-  LogOut, Mail, Menu, MessageCircle, Minus, Package, Pencil, PhoneCall, Plus, Search, Send, Settings, ShieldCheck,
+  LogIn, LogOut, Mail, MessageCircle, Minus, Package, Pencil, Plus, Search, Send, Settings, ShieldCheck,
   ShoppingBag, SlidersHorizontal, Sparkles, Star, UserRound, Users, X,
 } from "lucide-react";
 import { apiUrl, request } from "./api-client";
@@ -184,7 +184,6 @@ function App() {
       return saved.map((line) => ({ ...line, size: line.size === "500g" ? "500g" : "250g" }));
     } catch { return []; }
   });
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [footerVisible, setFooterVisible] = useState(false);
   const [modal, setModal] = useState<Modal>(route.modal || null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -320,11 +319,9 @@ function App() {
     const handleShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setMobileNavOpen(false);
         navigateTo("/products");
         window.setTimeout(() => document.getElementById("product-search")?.focus({ preventScroll: true }), 0);
       }
-      if (event.key === "Escape") setMobileNavOpen(false);
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
@@ -355,7 +352,6 @@ function App() {
       else window.history.pushState(state, "", path);
     }
     setPathname(path);
-    setMobileNavOpen(false);
   };
   const closeRouteModal = () => {
     if (window.history.state?.appOverlayRoute) {
@@ -374,7 +370,6 @@ function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
   useEffect(() => {
-    setMobileNavOpen(false);
     if (route.productSlug) {
       setCategory("All");
       if (!catalogLoaded) return;
@@ -452,13 +447,12 @@ function App() {
     navigateTo(target === "dashboard" ? "/crm" : `/crm/${target}`);
   };
   const goToSection = (section: string, focusSearch = false) => {
-    const wait = mobileNavOpen ? 260 : 0;
     const path = section === "home" ? "/home" : section === "story" ? "/story" : "/products";
     navigateTo(path);
     window.setTimeout(() => {
       document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
       if (focusSearch) document.getElementById("product-search")?.focus({ preventScroll: true });
-    }, wait);
+    }, 0);
   };
   const goToCategory = (item: string) => {
     navigateTo(item === "All" ? "/products" : `/products/${slugify(item)}`);
@@ -468,7 +462,6 @@ function App() {
     navigateTo("/track-order");
   };
   const openContact = () => {
-    setMobileNavOpen(false);
     setModal("contact");
   };
   const openAccount = () => navigateTo(page === "shop" || page === "tracking" ? "/account" : "/crm/login");
@@ -740,11 +733,10 @@ function App() {
     <>
       <div className="announcement"><Sparkles size={13} /> Traditional sweets & pickles, made with care <span className="announcement-divider">·</span> Complimentary shipping over {money(FREE_SHIPPING_THRESHOLD)} <ArrowRight size={13} /></div>
       {page === "shop" || page === "tracking" ? (
-        <StoreHeader cartCount={cartCount} cartFlying={Boolean(cartFlight)} user={user} products={products} loading={loading} categories={categories.filter((item) => item !== "All")} query={query} onQueryChange={setQuery} onMenu={() => setMobileNavOpen(true)} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onProduct={(product) => navigateTo(`/product/${slugify(product.name)}`)} onStory={() => goToSection("story")} onSearch={() => goToSection("collection", true)} onCart={openCart} onAccount={openAccount} onContact={openContact} />
+        <StoreHeader cartCount={cartCount} cartFlying={Boolean(cartFlight)} user={user} query={query} onQueryChange={setQuery} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onStory={() => goToSection("story")} onSearch={() => goToSection("collection", true)} onCart={openCart} onAccount={openAccount} onContact={openContact} />
       ) : (
         <AdminHeader onStore={() => openAdmin("shop")} user={user} onAccount={openAccount} />
       )}
-      {mobileNavOpen && <MobileNavigation categories={categories.filter((item) => item !== "All")} products={products} loading={loading} onClose={() => setMobileNavOpen(false)} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onCategory={goToCategory} onProduct={(product) => navigateTo(`/product/${slugify(product.name)}`)} onStory={() => goToSection("story")} onSearch={() => goToSection("collection", true)} onTrack={openTracking} onAccount={openAccount} onContact={openContact} />}
       {page === "shop" ? (
         <main className="storefront" id="home">
           <section className="collection section-wrap" id="collection">
@@ -790,130 +782,24 @@ function App() {
   );
 }
 
-function StoreHeader({ cartCount, cartFlying, user, products, loading, categories, query, onQueryChange, onMenu, onHome, onProducts, onProduct, onStory, onSearch, onCart, onAccount, onContact }: { cartCount: number; cartFlying: boolean; user: User | null; products: Product[]; loading: boolean; categories: string[]; query: string; onQueryChange: (value: string) => void; onMenu: () => void; onHome: () => void; onProducts: () => void; onProduct: (product: Product) => void; onStory: () => void; onSearch: () => void; onCart: () => void; onAccount: () => void; onContact: () => void }) {
-  const [productsOpen, setProductsOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<string | null>(null);
-  const productsTriggerRef = useRef<HTMLButtonElement>(null);
-  const productsCloseTimerRef = useRef<number | null>(null);
-  const selectedCategory = activeCategory ?? categories[0] ?? null;
-  const categoryProducts = selectedCategory ? products.filter((product) => product.category === selectedCategory) : [];
-  const cancelProductsMenuClose = () => {
-    if (productsCloseTimerRef.current !== null) window.clearTimeout(productsCloseTimerRef.current);
-    productsCloseTimerRef.current = null;
-  };
-  const openProductsMenu = () => {
-    cancelProductsMenuClose();
-    setProductsOpen(true);
-  };
-  const closeProductsMenu = () => {
-    cancelProductsMenuClose();
-    setProductsOpen(false);
-    setActiveCategory(null);
-  };
-  const scheduleProductsMenuClose = () => {
-    cancelProductsMenuClose();
-    productsCloseTimerRef.current = window.setTimeout(closeProductsMenu, 220);
-  };
+function StoreHeader({ cartCount, cartFlying, user, query, onQueryChange, onHome, onProducts, onStory, onSearch, onCart, onAccount, onContact }: { cartCount: number; cartFlying: boolean; user: User | null; query: string; onQueryChange: (value: string) => void; onHome: () => void; onProducts: () => void; onStory: () => void; onSearch: () => void; onCart: () => void; onAccount: () => void; onContact: () => void }) {
   return <header className="store-header">
-    <button className="mobile-menu" aria-label="Open shopping menu" onClick={onMenu}><Menu size={19} /><span>Menu</span></button>
     <nav className="header-side header-nav" aria-label="Main navigation">
       <button onClick={onHome}>Home</button>
-      <div className="products-nav" onMouseEnter={openProductsMenu} onMouseLeave={scheduleProductsMenuClose} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProductsMenu(); }} onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (activeCategory) setActiveCategory(null);
-        else closeProductsMenu();
-        productsTriggerRef.current?.focus();
-      }}>
-        <button ref={productsTriggerRef} className={productsOpen ? "open" : ""} aria-expanded={productsOpen} aria-controls="products-menu" onClick={(event) => {
-          if (event.detail === 0 && productsOpen) closeProductsMenu();
-          else openProductsMenu();
-        }}>Products <ChevronDown size={13} /></button>
-        {productsOpen && <div className="products-menu" id="products-menu" onMouseEnter={cancelProductsMenuClose}>
-          <div className="products-menu-heading"><div><span className="products-menu-title">THE GOOD STUFF</span><strong>Shop the collection</strong></div><button className="products-menu-all" onClick={() => { closeProductsMenu(); onProducts(); }}>All products <ArrowRight size={13} /></button></div>
-          <div className="products-menu-content" aria-live="polite">
-            <div className="products-menu-categories" role="group" aria-label="Product categories">
-              <span className="products-menu-side-label">BROWSE CATEGORIES</span>
-              {categories.map((item) => <button type="button" key={item} className={selectedCategory === item ? "active" : ""} aria-pressed={selectedCategory === item} onMouseEnter={() => setActiveCategory(item)} onFocus={() => setActiveCategory(item)} onClick={() => setActiveCategory(item)}>
-                <span><b>{item}</b><small>{products.filter((product) => product.category === item).length} products</small></span><ChevronRight size={14} />
-              </button>)}
-              <div className="products-menu-note"><span>SMALL-BATCH · MADE WITH CARE</span><strong>Tradition in every bite.</strong></div>
-            </div>
-            <div className="products-menu-items" key={selectedCategory ?? "empty"}>
-              {selectedCategory ? <>
-                <div className="products-menu-list-heading"><span><small>EXPLORE</small><strong>{selectedCategory}</strong></span><span>{categoryProducts.length} {categoryProducts.length === 1 ? "item" : "items"}</span></div>
-                {categoryProducts.length ? categoryProducts.map((product) => <button type="button" className="products-menu-item" key={product.id} onClick={() => { closeProductsMenu(); onProduct(product); }}>
-                  <img src={product.image} alt="" loading="lazy" />
-                  <span><b>{product.name}</b><small>From {money(product.price)}</small></span>
-                  <ArrowUpRight size={14} />
-                </button>) : <span className="products-menu-empty">{loading ? "Loading products…" : "No products in this category yet."}</span>}
-              </> : <span className="products-menu-empty">{loading ? "Loading categories…" : "No product categories yet."}</span>}
-            </div>
-          </div>
-        </div>}
-      </div>
+      <button onClick={onProducts}>Products</button>
       <button onClick={onStory}>Our story</button>
       <button className="contact-nav-link" onClick={onContact}>Contact</button>
     </nav>
-    <button className="wordmark" onClick={onHome} aria-label="Siri's Home Foods home"><BrandLogo variant="light" className="store-brand-logo" /></button>
+    <button className="wordmark" onClick={onHome} aria-label="Siri's Home Foods home" title="Siri's Home Foods"><BrandLogo variant="light" className="store-brand-logo" /></button>
     <div className="header-side header-actions">
-      <form className="header-search-field" onSubmit={(event) => { event.preventDefault(); onSearch(); }}><Search size={15} /><input aria-label="Search products" placeholder="Search products" value={query} onChange={(event) => onQueryChange(event.target.value)} /><button type="submit" aria-label="Show search results"><ArrowRight size={14} /></button></form>
-      <button className="header-search-button" onClick={onSearch} aria-label="Search products"><Search size={18} /></button>
-      <button className="account-button" aria-label="My account" onClick={onAccount}><UserRound size={18} /><span className="account-label">{user ? user.name.split(" ")[0] : "Account"}</span></button>
+      <form className="header-search-field" onSubmit={(event) => { event.preventDefault(); onSearch(); }}><input aria-label="Search products" placeholder="Search products" value={query} onChange={(event) => onQueryChange(event.target.value)} /><button type="submit" aria-label="Show search results"><ArrowRight size={14} /></button></form>
+      <button className="account-button" aria-label={user ? "My account" : "Login"} onClick={onAccount}>{user ? <UserRound size={18} /> : <LogIn size={18} />}<span className="account-label">{user ? user.name.split(" ")[0] : "Login"}</span></button>
       <button className={`bag-button ${cartFlying ? "bag-pulse" : ""}`} onClick={onCart} aria-label={`Shopping bag, ${cartCount} items`}><ShoppingBag size={18} /><span>Bag</span><span className="bag-count">{cartCount}</span></button>
     </div>
   </header>;
 }
-
 function AdminHeader({ onStore, user, onAccount }: { onStore: () => void; user: User | null; onAccount: () => void }) {
   return <header className="admin-topbar"><button className="admin-logo" onClick={onStore}><BrandLogo className="admin-brand-logo" /><span className="studio-badge">CRM</span></button><div className="admin-top-actions"><span className="live-status"><span /> Store is live</span><button className="icon-button" aria-label="Help"><CircleHelp size={18} /></button><button className="avatar-button" onClick={onAccount}>{user?.name?.slice(0, 1).toUpperCase() || "A"}</button></div></header>;
-}
-
-function MobileNavigation({ categories, products, loading, onClose, onHome, onProducts, onCategory, onProduct, onStory, onSearch, onTrack, onAccount, onContact }: { categories: string[]; products: Product[]; loading: boolean; onClose: () => void; onHome: () => void; onProducts: () => void; onCategory: (category: string) => void; onProduct: (product: Product) => void; onStory: () => void; onSearch: () => void; onTrack: () => void; onAccount: () => void; onContact: () => void }) {
-  const [categoriesOpen, setCategoriesOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<string | null>(null);
-  const productsToggleRef = useRef<HTMLButtonElement>(null);
-  const firstCategoryRef = useRef<HTMLButtonElement>(null);
-  const mobileBackRef = useRef<HTMLButtonElement>(null);
-  const categoryProducts = activeCategory ? products.filter((product) => product.category === activeCategory) : [];
-  const toggleCategories = () => { setActiveCategory(null); setCategoriesOpen((open) => !open); };
-  useEffect(() => {
-    if (!categoriesOpen) return;
-    if (activeCategory) mobileBackRef.current?.focus();
-    else firstCategoryRef.current?.focus();
-  }, [categoriesOpen, activeCategory]);
-  return <div className="mobile-nav-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <nav className="mobile-nav-panel" aria-label="Shopping menu" onKeyDown={(event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (activeCategory) setActiveCategory(null);
-      else if (categoriesOpen) { setCategoriesOpen(false); productsToggleRef.current?.focus(); }
-      else onClose();
-    }}>
-      <div className="mobile-nav-top"><span className="wordmark"><BrandLogo className="mobile-brand-logo" /></span><button className="close-button" onClick={onClose} aria-label="Close menu"><X size={19} /></button></div>
-      <span className="mobile-nav-eyebrow">TRADITIONAL FOODS · MADE WITH CARE</span>
-      <button onClick={onHome}><span>01</span> Home <ArrowRight size={16} /></button>
-      <button ref={productsToggleRef} aria-expanded={categoriesOpen} aria-controls="mobile-products-menu" onClick={toggleCategories}><span>02</span> Products <ChevronDown className={categoriesOpen ? "rotated" : ""} size={16} /></button>
-      {categoriesOpen && <div className="mobile-products-menu">
-        {activeCategory ? <div className="mobile-item-list">
-          <button ref={mobileBackRef} type="button" className="mobile-back-categories" onClick={() => { setActiveCategory(null); firstCategoryRef.current?.focus(); }}><ChevronLeft size={13} /> All categories</button>
-          <button className="mobile-view-category" onClick={() => { onClose(); onCategory(activeCategory); }}>{activeCategory} · View all</button>
-          {categoryProducts.length ? categoryProducts.map((product) => <button type="button" key={product.id} onClick={() => { onClose(); onProduct(product); }}><span>{product.name}</span><small>From {money(product.price)}</small></button>) : <span>{loading ? "Loading products…" : "No products in this category yet."}</span>}
-        </div> : <div className="mobile-category-list">
-          <button ref={firstCategoryRef} onClick={() => { onClose(); onProducts(); }}>All products<ArrowRight size={13} /></button>
-          {categories.map((item) => <button type="button" key={item} onClick={() => setActiveCategory(item)}>
-            <span><b>{item}</b><small>{products.filter((product) => product.category === item).length} products</small></span><ChevronRight size={13} />
-          </button>)}
-        </div>}
-      </div>}
-      <button onClick={onStory}><span>03</span> Our story <ArrowRight size={16} /></button>
-      <button onClick={onSearch}><span><Search size={15} /></span> Search the collection <ArrowRight size={16} /></button>
-      <div className="mobile-nav-secondary"><button onClick={onTrack}><Package size={15} /> Track an order</button><button onClick={onAccount}><UserRound size={15} /> My account</button><button onClick={onContact}><PhoneCall size={15} /> Contact</button></div>
-      <p>Traditional sweets and pickles, made with care.</p>
-    </nav>
-  </div>;
 }
 
 function StoreFooter({ onHome, onProducts, onStory, onTrack, onAccount, onAdmin }: { onHome: () => void; onProducts: () => void; onStory: () => void; onTrack: () => void; onAccount: () => void; onAdmin: () => void }) {
