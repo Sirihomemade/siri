@@ -18,7 +18,7 @@ Vite listens on port 5173 and proxies `/api` to the API configured by `VITE_API_
 ```powershell
 Set-Location ShmUi
 $env:VITE_API_BASE_URL = "https://your-api.example/api"
-npm ci
+npm install
 npm run build
 ```
 

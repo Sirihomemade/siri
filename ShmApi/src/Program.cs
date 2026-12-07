@@ -213,6 +213,8 @@ app.UseSwagger();
 app.UseSwaggerUI(options =>
     options.SwaggerEndpoint("/swagger/v1/swagger.json", "ShmApi v1"));
 app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -223,6 +225,7 @@ if (mcpOptions.Enabled)
 }
 app.MapOpenApi();
 app.MapControllers();
+app.MapFallbackToFile("index.html");
 if (mcpOptions.Enabled)
 {
     app.MapShiprocketMcpOAuth();

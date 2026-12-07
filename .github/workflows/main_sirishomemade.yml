@@ -31,11 +31,18 @@ jobs:
       - name: Install dependencies and build UI and API
         run: |
           npm ci
-          npm install --prefix ShmUi --no-audit --no-fund
+          cd ShmUi
+          npm install --no-audit --no-fund
+          cd ..
           npm run build
 
       - name: Publish API
         run: dotnet publish ShmApi/ShmApi.csproj --configuration Release --output ./publish
+
+      - name: Include UI in deployment package
+        run: |
+          mkdir -p publish/wwwroot
+          cp -a ShmUi/dist/. publish/wwwroot/
 
       - name: Upload deployment package
         uses: actions/upload-artifact@v4

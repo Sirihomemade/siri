@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "setup": "npm install && npm ci --prefix ShmUi && dotnet restore ShmApi/ShmApi.csproj",
+    "setup": "npm install && cd ShmUi && npm install && cd .. && dotnet restore ShmApi/ShmApi.csproj",
     "dev": "concurrently -k -n SHMAPI,SHMUI \"dotnet watch --project ShmApi/ShmApi.csproj run --launch-profile http\" \"npm run dev --prefix ShmUi\"",
     "build": "npm run build:ui && npm run build:api",
     "build:ui": "npm run build --prefix ShmUi",
