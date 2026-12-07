@@ -25,6 +25,7 @@ jobs:
       - name: Install dependencies and build UI
         run: |
           npm ci
+          npm ci --prefix ShmUi
           npm run build
 
       - name: Prepare deployment package
