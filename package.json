@@ -6,13 +6,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "setup": "npm install && npm ci --prefix ShmUi && dotnet restore ShmApi\\ShmApi.csproj",
-    "dev": "concurrently -k -n SHMAPI,SHMUI \"dotnet watch --project ShmApi\\ShmApi.csproj run --launch-profile http\" \"npm run dev --prefix ShmUi\"",
+    "setup": "npm install && npm ci --prefix ShmUi && dotnet restore ShmApi/ShmApi.csproj",
+    "dev": "concurrently -k -n SHMAPI,SHMUI \"dotnet watch --project ShmApi/ShmApi.csproj run --launch-profile http\" \"npm run dev --prefix ShmUi\"",
     "build": "npm run build:ui && npm run build:api",
     "build:ui": "npm run build --prefix ShmUi",
-    "build:api": "dotnet build ShmApi\\ShmApi.csproj",
-    "test": "dotnet test ShmApi\\ShmApi.sln -p:IncludeTests=true",
-    "start:api": "dotnet run --project ShmApi\\ShmApi.csproj --launch-profile http",
+    "build:api": "dotnet build ShmApi/ShmApi.csproj",
+    "test": "dotnet test ShmApi/ShmApi.sln -p:IncludeTests=true",
+    "start:api": "dotnet run --project ShmApi/ShmApi.csproj --launch-profile http",
     "start": "npm run dev"
   },
   "devDependencies": {

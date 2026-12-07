@@ -1,4 +1,4 @@
-name: Build and deploy Node.js app to Azure Web App - SirisHomeMade
+name: Build and deploy ShmApi to Azure Web App
 
 on:
   push:
@@ -21,32 +21,27 @@ jobs:
         with:
           node-version: 24.x
           cache: npm
+          cache-dependency-path: ShmUi/package-lock.json
 
-      - name: Install dependencies and build UI
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install dependencies and build UI and API
         run: |
           npm ci
           npm ci --prefix ShmUi
           npm run build
 
-      - name: Prepare deployment package
-        run: |
-          mkdir deploy-package
-          rsync -a \
-            --exclude='.git/' \
-            --exclude='**/node_modules/' \
-            --exclude='.env' \
-            --exclude='.env.*' \
-            --exclude='shfapi/server/data.json*' \
-            --exclude='shfapi/backups/' \
-            --exclude='**/*.tsbuildinfo' \
-            ./ deploy-package/
-          rsync -a shfapi/node_modules/ deploy-package/shfapi/node_modules/
+      - name: Publish API
+        run: dotnet publish ShmApi/ShmApi.csproj --configuration Release --output ./publish
 
       - name: Upload deployment package
         uses: actions/upload-artifact@v4
         with:
-          name: node-app
-          path: deploy-package/
+          name: shmapi
+          path: publish/
           if-no-files-found: error
           retention-days: 1
 
@@ -58,22 +53,13 @@ jobs:
       - name: Download deployment package
         uses: actions/download-artifact@v4
         with:
-          name: node-app
-          path: deploy-package
-
-      - name: Check Azure publish profile secret
-        env:
-          AZURE_WEBAPP_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-        run: |
-          if [ -z "$AZURE_WEBAPP_PUBLISH_PROFILE" ]; then
-            echo "Missing GitHub Actions secret AZURE_WEBAPP_PUBLISH_PROFILE. Add the App Service publish profile XML in repository Settings > Secrets and variables > Actions."
-            exit 1
-          fi
+          name: shmapi
+          path: publish
 
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:
-          app-name: SirisHomeMade
+          app-name: ${{ secrets.AZURE_WEBAPP_NAME }}
           slot-name: Production
-          package: deploy-package
+          package: publish
           publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
