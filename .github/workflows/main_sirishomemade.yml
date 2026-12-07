@@ -31,7 +31,7 @@ jobs:
       - name: Install dependencies and build UI and API
         run: |
           npm ci
-          npm ci --prefix ShmUi
+          npm install --prefix ShmUi --no-audit --no-fund
           npm run build
 
       - name: Publish API
