@@ -1,0 +1,36 @@
+meta {
+  name: POST products
+  type: http
+  seq: 274
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/products
+  body: json
+  auth: bearer
+}
+
+body:json {
+{"name":"Example Product","category_code":"default","type":"Single","qty":1,"sku":"{{product_sku}}","qc_details":{"product_image":"","brand":"","color":"","size":"","product_imei":"","serial_no":"","ean_barcode":"","check_damaged_product":false}}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,107 @@
+meta {
+  name: POST orders/create/exchange
+  type: http
+  seq: 222
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/create/exchange
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_items": [
+    {
+      "name": "Black tshirt XL",
+      "selling_price": "500.00",
+      "units": "1",
+      "hsn": "1733808730720",
+      "sku": "mackbook",
+      "tax": "",
+      "discount": "",
+      "brand": "",
+      "color": "",
+      "exchange_item_id": "193658024",
+      "exchange_item_name": "Black tshirt XL",
+      "exchange_item_sku": "mackbook",
+      "qc_enable": true,
+      "qc_product_name": "Black tshirt XL",
+      "qc_product_image": "https://sr-multichannel-stage.s3.ap-south-1.amazonaws.com/1310/qc_product_img/547950c2-9c2f-4908-98d5-276f9ad5b63a.png",
+      "qc_brand": "changedname1",
+      "qc_color": "changecolr",
+      "qc_size": "changesize112",
+      "accessories": "",
+      "qc_used_check": "1",
+      "qc_sealtag_check": "1",
+      "qc_brand_box": "1",
+      "qc_check_damaged_product": "yes"
+    }
+  ],
+  "buyer_pickup_first_name": "Test",
+  "buyer_pickup_last_name": "Test",
+  "buyer_pickup_email": "test@gmail.com",
+  "buyer_pickup_address": "Test",
+  "buyer_pickup_address_2": "",
+  "buyer_pickup_city": "South West Delhi",
+  "buyer_pickup_state": "Delhi",
+  "buyer_pickup_country": "India",
+  "buyer_pickup_phone": "9716414139",
+  "buyer_pickup_pincode": "110045",
+  "buyer_shipping_first_name": "Test",
+  "buyer_shipping_last_name": "Test",
+  "buyer_shipping_email": "test@gmail.com",
+  "buyer_shipping_address": "dkalsd",
+  "buyer_shipping_address_2": "",
+  "buyer_shipping_city": "South West Delhi",
+  "buyer_shipping_state": "Delhi",
+  "buyer_shipping_country": "India",
+  "buyer_shipping_phone": "9716414139",
+  "buyer_shipping_pincode": "110045",
+  "seller_pickup_location_id": "5723898",
+  "seller_shipping_location_id": "5723898",
+  "exchange_order_id": "EX_TEST002",
+  "return_order_id": "R_TEST002",
+  "payment_method": "prepaid",
+  "order_date": "2024-12-10",
+  "channel_id": "1960878",
+  "existing_order_id": "",
+  "return_reason": "29",
+  "sub_total": "500.00",
+  "shipping_charges": "",
+  "giftwrap_charges": "",
+  "total_discount": "0",
+  "transaction_charges": "",
+  "exchange_length": "11",
+  "exchange_breadth": "11",
+  "exchange_height": "11",
+  "exchange_weight": "11",
+  "return_length": "10.00",
+  "return_breadth": "10.00",
+  "return_height": "10.00",
+  "return_weight": "0.500",
+  "qc_check": "true"
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

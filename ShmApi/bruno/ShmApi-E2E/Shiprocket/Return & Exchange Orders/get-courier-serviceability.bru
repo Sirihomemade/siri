@@ -1,0 +1,37 @@
+meta {
+  name: GET courier/serviceability/
+  type: http
+  seq: 225
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/courier/serviceability/
+  body: none
+  auth: bearer
+}
+
+params:query {
+  pickup_postcode: 110030
+  delivery_postcode: 122002
+  cod: 0
+  weight: 2
+  length: 15
+  breadth: 10
+  height: 5
+  is_return: 1
+  declared_value: 1000
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

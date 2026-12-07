@@ -1,0 +1,36 @@
+meta {
+  name: POST shipments/create/return-shipment
+  type: http
+  seq: 236
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/shipments/create/return-shipment
+  body: json
+  auth: bearer
+}
+
+body:json {
+{"order_id":"{{order_id}}","order_date":"2026-01-01","channel_id":"{{channel_id}}","pickup_customer_name":"Test Customer","pickup_address":"123 Example Street","pickup_city":"Delhi","pickup_state":"Delhi","pickup_country":"India","pickup_pincode":110001,"pickup_email":"test@example.com","pickup_phone":9999999999,"pickup_isd_code":"91","shipping_customer_name":"Test Customer","shipping_address":"123 Example Street","shipping_city":"Delhi","shipping_country":"India","shipping_pincode":110001,"shipping_state":"Delhi","shipping_email":"test@example.com","shipping_isd_code":"91","shipping_phone":9999999999,"order_items":[{"sku":"{{product_sku}}","name":"Example Product","units":1,"selling_price":100,"discount":0}],"payment_method":"PREPAID","total_discount":0,"sub_total":100,"length":10,"breadth":10,"height":10,"weight":1,"request_pickup":false}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

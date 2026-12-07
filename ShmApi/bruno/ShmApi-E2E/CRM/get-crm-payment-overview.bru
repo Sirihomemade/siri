@@ -1,0 +1,25 @@
+meta {
+  name: GET /api/crm/payment-overview
+  type: http
+  seq: 107
+}
+
+get {
+  url: {{baseUrl}}/api/crm/payment-overview
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("payment overview does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

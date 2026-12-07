@@ -1,0 +1,29 @@
+meta {
+  name: GET countries/localities
+  type: http
+  seq: 290
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/countries/localities
+  body: none
+  auth: bearer
+}
+
+params:query {
+  postcode: 110077
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

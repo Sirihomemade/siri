@@ -1,0 +1,25 @@
+meta {
+  name: GET /api/crm/search-analytics
+  type: http
+  seq: 108
+}
+
+get {
+  url: {{baseUrl}}/api/crm/search-analytics
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("search analytics does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

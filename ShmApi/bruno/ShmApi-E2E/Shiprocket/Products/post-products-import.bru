@@ -1,0 +1,35 @@
+meta {
+  name: POST products/import
+  type: http
+  seq: 276
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/products/import
+  body: multipartForm
+  auth: bearer
+}
+
+body:multipart-form {
+  file: @file(../templates/products-import.csv)
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,106 @@
+meta {
+  name: POST orders/create/adhoc
+  type: http
+  seq: 264
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/create/adhoc
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+   "order_id":172647058,
+   "isd_code":"+1",
+   "billing_isd_code":"",
+   "order_date":"2022-03-30T00:34:12.311Z",
+   "channel_id":2252386,
+   "billing_customer_name":"Elena  ",
+   "billing_last_name":"",
+   "billing_address":"Plot No. 348, Panchkula, 134113, India",
+   "billing_address_2":"",
+   "billing_city":"Panchkula",
+   "billing_state":"Haryana",
+   "billing_country":"India",
+   "billing_pincode":"134113",
+   "landmark":"",
+   "shipping_is_billing":1,
+   "shipping_customer_name":"Elena ",
+   "shipping_last_name":"",
+   "shipping_address":"Plot No. 348, Panchkula, 134113, India",
+   "shipping_address_2":"",
+   "shipping_city":"Dallas",
+   "order_type":1,
+   "shipping_country":"United States",
+   "shipping_pincode":"134090",
+   "shipping_state":"Texas",
+   "shipping_email":"test.test@shiprocket.com",
+   "product_category":"",
+   "shipping_phone":9762343722,
+   "billing_alternate_phone":"",
+   "order_items":[
+      {
+         "name":"Combo of 4 Way Spanner and Hydraulic trolly Jack",
+         "sku":"5-47606",
+         "category_name":"Default Category",
+         "tax":"",
+         "hsn":"",
+         "units":"1",
+         "selling_price":"100",
+         "discount":"",
+         "category_id":"",
+         "caetgroy_code":""
+      }
+   ],
+   "payment_method":"Prepaid",
+   "shipping_charges":0,
+   "giftwrap_charges":0,
+   "transaction_charges":0,
+   "total_discount":0,
+   "sub_total":100,
+   "weight":0.41,
+   "length":10,
+   "breadth":10,
+   "height":10,
+   "pickup_location_id":255,
+   "reseller_name":"",
+   "company_name":"",
+   "ewaybill_no":"",
+   "customer_gstin":"",
+   "is_order_revamp":1,
+   "is_document":0,
+   "delivery_challan":false,
+   "order_tag":"",
+   "purpose_of_shipment":0,
+   "currency":"USD",
+   "reasonOfExport":2,
+   "commodity":"true",
+   "mies":"true",
+   "igstPaymentStatus":"C",
+   "Terms_Of_Invoice":"FOB",
+   "is_insurance_opt":false
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

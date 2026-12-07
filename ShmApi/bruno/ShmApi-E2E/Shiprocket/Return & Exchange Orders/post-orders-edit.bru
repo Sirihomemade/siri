@@ -1,0 +1,44 @@
+meta {
+  name: POST orders/edit
+  type: http
+  seq: 223
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/edit
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_id": "79596",
+  "action": ["product_details"],
+  "length":"11",
+  "breadth":"10",
+  "height":"10",
+  "return_warehouse_id":1072,
+  "weight":1.5
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,41 @@
+meta {
+  name: POST international/settings/add-bank-details
+  type: http
+  seq: 263
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/international/settings/add-bank-details
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+    "bank_account_type": "saving",
+    "beneficiary_name": "JohnDoe",
+    "bank_ifsc_code": "ABCD0123456",
+    "bank_account_number": "1234567890"
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

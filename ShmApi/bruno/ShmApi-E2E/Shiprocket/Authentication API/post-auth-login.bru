@@ -1,0 +1,29 @@
+meta {
+  name: POST auth/login
+  type: http
+  seq: 201
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/auth/login
+  body: json
+  auth: none
+}
+
+body:json {
+{
+  "email": "{{shiprocketEmail}}",
+  "password": "{{shiprocketPassword}}"
+}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,40 @@
+meta {
+  name: POST inventory
+  type: http
+  seq: 302
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/inventory
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "product_id": "{{product_id}}",
+  "quantity": 1,
+  "action": "increment"
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

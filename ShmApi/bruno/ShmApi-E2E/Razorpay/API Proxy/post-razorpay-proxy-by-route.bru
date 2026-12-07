@@ -1,0 +1,43 @@
+meta {
+  name: POST /api/razorpay/{route}
+  type: http
+  seq: 111
+}
+
+post {
+  url: {{baseUrl}}/api/razorpay/{{razorpayRoute}}
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "amount": 50000,
+  "currency": "INR",
+  "receipt": "{{razorpayReceipt}}",
+  "notes": {
+    "source": "bruno-test"
+  }
+}
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowRazorpayWrites") !== "true") {
+    throw new Error("Razorpay writes are disabled by default. Review the route and set allowRazorpayWrites=true to send the request.");
+  }
+}
+
+tests {
+  test("Razorpay POST proxy does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,25 @@
+meta {
+  name: GET /api/crm/checkout-pricing
+  type: http
+  seq: 105
+}
+
+get {
+  url: {{baseUrl}}/api/crm/checkout-pricing
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("checkout pricing does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

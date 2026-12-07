@@ -1,0 +1,36 @@
+meta {
+  name: POST /api/payments/razorpay/verify
+  type: http
+  seq: 116
+}
+
+post {
+  url: {{baseUrl}}/api/payments/razorpay/verify
+  body: json
+  auth: none
+}
+
+body:json {
+{
+  "razorpayOrderId": "{{razorpayOrderId}}",
+  "razorpayPaymentId": "{{razorpayPaymentId}}",
+  "razorpaySignature": "{{razorpaySignature}}"
+}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowRazorpayWrites") !== "true") {
+    throw new Error("Payment verification is disabled by default. Review the payment IDs and set allowRazorpayWrites=true to send it.");
+  }
+}
+
+tests {
+  test("payment verification does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

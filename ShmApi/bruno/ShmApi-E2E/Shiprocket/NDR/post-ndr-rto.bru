@@ -1,0 +1,36 @@
+meta {
+  name: POST ndr/rto
+  type: http
+  seq: 307
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/ndr/rto
+  body: json
+  auth: bearer
+}
+
+body:json {
+{}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

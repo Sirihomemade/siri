@@ -1,0 +1,1 @@
+order_id,order_date,pickup_location,channel_id,billing_customer_name,billing_address,billing_city,billing_pincode,billing_state,billing_country,billing_email,billing_phone,shipping_is_billing,payment_method,sub_total,length,breadth,height,weight

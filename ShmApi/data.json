@@ -1,0 +1,324 @@
+{
+  "Products": [
+    {
+      "Id": "sweet-tiramisu",
+      "Name": "Tiramisu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/29707921/pexels-photo-29707921.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Coffee-soaked layers finished with a delicate dusting of cocoa.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": "Bestseller"
+    },
+    {
+      "Id": "sweet-apricot-delight",
+      "Name": "Apricot Delight",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/4963778/pexels-photo-4963778.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "A bright, fruity dessert inspired by ripe apricots.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "sweet-ragi-ghee-laddu",
+      "Name": "Ragi Ghee Laddu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/8659010/pexels-photo-8659010.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Nutty ragi roasted with ghee and shaped into a traditional laddu.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "sweet-coconut-ghee-laddu",
+      "Name": "Coconut Ghee Laddu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/34153203/pexels-photo-34153203.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Coconut and rich ghee come together in a soft, fragrant laddu.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "sweet-rava-ghee-laddu",
+      "Name": "Rava Ghee Laddu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/34153206/pexels-photo-34153206.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Roasted rava, ghee, and a touch of sweetness in every bite.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "sweet-nippattu",
+      "Name": "Nippattu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/40867610/pexels-photo-40867610.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "A crisp, savoury South Indian snack with a gently spiced crunch.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "sweet-kaaralu",
+      "Name": "Kaaralu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/9807276/pexels-photo-9807276.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Crunchy, savoury bites seasoned with a traditional spice blend.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "sweet-motichoor-laddu",
+      "Name": "Motichoor Laddu",
+      "Category": "Sweets",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/5878321/pexels-photo-5878321.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Delicate golden boondi pearls shaped into a festive classic.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "veg-amla-pickle",
+      "Name": "Amla Pickle",
+      "Category": "Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/8599636/pexels-photo-8599636.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Tangy amla preserved with oil and warming spices.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "veg-red-chilli-pickle",
+      "Name": "Red Chilli Pickle",
+      "Category": "Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/7812134/pexels-photo-7812134.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Red chillies packed with a bold, savoury pickle masala.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "veg-mango-pickle",
+      "Name": "Mango Pickle",
+      "Category": "Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/11584813/pexels-photo-11584813.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Traditional mango pickle with a tangy, spiced finish.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": "Bestseller"
+    },
+    {
+      "Id": "veg-lemon-pickle",
+      "Name": "Lemon Pickle",
+      "Category": "Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/39328842/pexels-photo-39328842.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Bright lemon pieces cured with fragrant Indian spices.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "veg-gongura-pickle",
+      "Name": "Gongura Pickle",
+      "Category": "Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/8599636/pexels-photo-8599636.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "A tangy Andhra-style pickle made with gongura leaves.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "veg-drumstick-pickle",
+      "Name": "Drumstick Pickle",
+      "Category": "Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/39328842/pexels-photo-39328842.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Tender drumstick pieces preserved in a bold, spiced oil.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "nonveg-boneless-chicken-pickle",
+      "Name": "Boneless Chicken Pickle",
+      "Category": "Non-Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/29684985/pexels-photo-29684985.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Boneless chicken in a rich, aromatic pickle masala.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "nonveg-chicken-pickle",
+      "Name": "Chicken Pickle",
+      "Category": "Non-Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/4224304/pexels-photo-4224304.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "A hearty chicken pickle with a savoury, spicy finish.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    },
+    {
+      "Id": "nonveg-mutton-pickle",
+      "Name": "Mutton Pickle",
+      "Category": "Non-Veg Pickles",
+      "Price": 100,
+      "Price500": 200,
+      "CompareAt": null,
+      "Image": "https://images.pexels.com/photos/28674568/pexels-photo-28674568.jpeg?auto=compress\u0026cs=tinysrgb\u0026w=900",
+      "Description": "Tender mutton preserved with a robust blend of spices.",
+      "Stock": 24,
+      "Rating": 5,
+      "Badge": ""
+    }
+  ],
+  "Customers": [
+    {
+      "Id": "a-2f5294e7e8dd4e1a",
+      "Name": "SIriHome",
+      "Username": "sireeshasrinivas",
+      "Email": "homefoodssiris@gmail.com",
+      "Phone": null,
+      "Address": null,
+      "PasswordHash": "7d2d0cd0beba8838ab498939cc9b4eb4:89db5b207431c111babe7a9028a07fa078b12658806772e43232ec4faeab04da8994eaedad21c345e5152b6cd5f019b0d3e92fe37f87f5f44cbffb5236ae56d5",
+      "PasswordResetTokenHash": null,
+      "PasswordResetExpiresAt": null,
+      "Role": "admin",
+      "CreatedAt": "2026-12-07T02:18:35.1428203Z"
+    }
+  ],
+  "Orders": [],
+  "Payments": [],
+  "CheckoutPricing": {
+    "Configured": false,
+    "DeliveryFee": 0,
+    "FreeShippingThreshold": 999,
+    "GstRate": 0,
+    "PricesIncludeGst": false,
+    "TaxShipping": false
+  },
+  "SupportTickets": [],
+  "ProductSearches": [
+    {
+      "ProductId": "kjk",
+      "ProductName": "kjk",
+      "SearchDate": "2026-12-06T14:31:29.3663665Z",
+      "VisitorHash": "5ef01bc6-69c6-42b4-b0f8-2f53fd9db9a3",
+      "SearchTerm": "kjk",
+      "SearchCount": 1,
+      "LastSearchedAt": "2026-12-06T14:31:29.3670191Z"
+    },
+    {
+      "ProductId": "nfdkdfnj",
+      "ProductName": "nfdkdfnj",
+      "SearchDate": "2026-12-06T14:32:05.5485217Z",
+      "VisitorHash": "faa8dfbf-e825-43af-a282-04a99b92b57e",
+      "SearchTerm": "nfdkdfnj",
+      "SearchCount": 1,
+      "LastSearchedAt": "2026-12-06T14:32:05.5485437Z"
+    },
+    {
+      "ProductId": "hghg",
+      "ProductName": "hghg",
+      "SearchDate": "2026-12-07T01:55:37.9407220Z",
+      "VisitorHash": "faa8dfbf-e825-43af-a282-04a99b92b57e",
+      "SearchTerm": "hghg",
+      "SearchCount": 1,
+      "LastSearchedAt": "2026-12-07T01:55:37.9407690Z"
+    },
+    {
+      "ProductId": "hghgf",
+      "ProductName": "hghgf",
+      "SearchDate": "2026-12-07T01:55:37.9407120Z",
+      "VisitorHash": "faa8dfbf-e825-43af-a282-04a99b92b57e",
+      "SearchTerm": "hghgf",
+      "SearchCount": 1,
+      "LastSearchedAt": "2026-12-07T01:55:37.9407690Z"
+    }
+  ],
+  "ShiprocketApiSnapshots": [],
+  "StorefrontAnnouncement": {
+    "Enabled": true,
+    "Height": 46,
+    "SpeedSeconds": 42,
+    "BackgroundColor": "#173d21",
+    "TextColor": "#f8f2d8",
+    "FontSize": 11,
+    "Items": [
+      {
+        "Id": "care",
+        "Text": "Traditional sweets \u0026 pickles, made with care",
+        "Image": "",
+        "Link": ""
+      },
+      {
+        "Id": "shipping",
+        "Text": "Free shipping over \u20B9999",
+        "Image": "",
+        "Link": ""
+      },
+      {
+        "Id": "homemade",
+        "Text": "Pure \u0026 Homemade",
+        "Image": "",
+        "Link": ""
+      },
+      {
+        "Id": "tradition",
+        "Text": "Taste the Tradition",
+        "Image": "",
+        "Link": ""
+      }
+    ]
+  }
+}

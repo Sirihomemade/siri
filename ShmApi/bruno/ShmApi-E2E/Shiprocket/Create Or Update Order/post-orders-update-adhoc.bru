@@ -1,0 +1,85 @@
+meta {
+  name: POST orders/update/adhoc
+  type: http
+  seq: 207
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/update/adhoc
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_id": "4TestOrderOct28",
+  "order_date": "2024-10-28",
+  "pickup_location": "23659_7026",
+  "channel_id": "",
+  "comment": "Reseller: M/s Goku",
+  "billing_customer_name": "Naruto",
+  "billing_last_name": "Uzumaki",
+  "billing_address": "House 221B, Leaf Village",
+  "billing_address_2": "Near Hokage House",
+  "billing_city": "New Delhi",
+  "billing_pincode": "110002",
+  "billing_state": "Delhi",
+  "billing_country": "India",
+  "billing_email": "naruto@uzumaki.com",
+  "billing_phone": "9876543210",
+  "shipping_is_billing": true,
+  "shipping_customer_name": "",
+  "shipping_last_name": "",
+  "shipping_address": "",
+  "shipping_address_2": "",
+  "shipping_city": "",
+  "shipping_pincode": "",
+  "shipping_country": "",
+  "shipping_state": "",
+  "shipping_email": "",
+  "shipping_phone": "",
+  "is_document":"0",
+  "order_items": [
+    {
+      "name": "Agreement",
+      "sku": "chakra123",
+      "units": 1,
+      "selling_price": "900",
+      "discount": "",
+      "tax": "",
+      "hsn": 441122
+    }
+  ],
+  "payment_method": "Prepaid",
+  "shipping_charges": 0,
+  "giftwrap_charges": 0,
+  "transaction_charges": 0,
+  "total_discount": 0,
+  "sub_total": 9000,
+  "length": 10,
+  "breadth": 15,
+  "height": 20,
+  "weight": 2.5
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

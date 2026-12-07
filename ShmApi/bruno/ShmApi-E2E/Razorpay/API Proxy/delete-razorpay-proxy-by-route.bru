@@ -1,0 +1,31 @@
+meta {
+  name: DELETE /api/razorpay/{route}
+  type: http
+  seq: 114
+}
+
+delete {
+  url: {{baseUrl}}/api/razorpay/{{razorpayRoute}}/{{razorpayOrderId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowRazorpayWrites") !== "true") {
+    throw new Error("Razorpay writes are disabled by default. Review the route and set allowRazorpayWrites=true to send the request.");
+  }
+}
+
+tests {
+  test("Razorpay DELETE proxy does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

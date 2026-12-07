@@ -1,0 +1,31 @@
+meta {
+  name: GET /api/razorpay/oauth/authorize-url
+  type: http
+  seq: 109
+}
+
+get {
+  url: {{baseUrl}}/api/razorpay/oauth/authorize-url
+  body: none
+  auth: bearer
+}
+
+params:query {
+  redirect_uri: {{razorpayRedirectUri}}
+  state: {{razorpayState}}
+  scope: {{razorpayScope}}
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("Razorpay authorize URL does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

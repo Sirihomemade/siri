@@ -1,0 +1,25 @@
+meta {
+  name: GET international/orders/track
+  type: http
+  seq: 261
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/international/orders/track
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

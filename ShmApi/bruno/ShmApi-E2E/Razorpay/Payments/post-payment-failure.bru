@@ -1,0 +1,35 @@
+meta {
+  name: POST /api/payments/razorpay/failure
+  type: http
+  seq: 117
+}
+
+post {
+  url: {{baseUrl}}/api/payments/razorpay/failure
+  body: json
+  auth: none
+}
+
+body:json {
+{
+  "razorpayOrderId": "{{razorpayOrderId}}",
+  "razorpayPaymentId": "{{razorpayPaymentId}}"
+}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowRazorpayWrites") !== "true") {
+    throw new Error("Payment failure recording is disabled by default. Review the payment IDs and set allowRazorpayWrites=true to send it.");
+  }
+}
+
+tests {
+  test("payment failure recording does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,48 @@
+meta {
+  name: POST orders/address/update
+  type: http
+  seq: 206
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/address/update
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_id": {{shiprocketOrderId}},
+  "shipping_customer_name": "Majin Bu",
+  "shipping_phone": "9988998899",
+  "shipping_address": "Earth",
+  "shipping_address_2": "",
+  "shipping_city": "Pune",
+  "shipping_state": "Maharashtra",
+  "shipping_country": "India",
+  "shipping_pincode": 110077,
+  "shipping_email": "john@example.com",
+  "billing_alternate_phone": "8604690454"
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

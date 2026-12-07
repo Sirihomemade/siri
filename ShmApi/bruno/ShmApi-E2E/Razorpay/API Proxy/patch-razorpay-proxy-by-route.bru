@@ -1,0 +1,40 @@
+meta {
+  name: PATCH /api/razorpay/{route}
+  type: http
+  seq: 113
+}
+
+patch {
+  url: {{baseUrl}}/api/razorpay/{{razorpayRoute}}/{{razorpayOrderId}}
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "notes": {
+    "source": "bruno-test"
+  }
+}
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowRazorpayWrites") !== "true") {
+    throw new Error("Razorpay writes are disabled by default. Review the route and set allowRazorpayWrites=true to send the request.");
+  }
+}
+
+tests {
+  test("Razorpay PATCH proxy does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

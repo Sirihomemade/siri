@@ -1,0 +1,25 @@
+meta {
+  name: GET /api/auth/me (manual session)
+  type: http
+  seq: 103
+}
+
+get {
+  url: {{baseUrl}}/api/auth/me
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{userToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("profile lookup does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

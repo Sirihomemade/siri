@@ -1,0 +1,45 @@
+meta {
+  name: POST products/qc-product-update/{{productid}}
+  type: http
+  seq: 275
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/products/qc-product-update/{{productid}}
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "sku": "PROD12345",
+  "product_image": "https://kr-multichannel.s3.ap-southeast-1.amazonaws.com/2/products/images/1640350781_08d63a46-a0f1-4d6b-9eea-9e476fce7c4e1575377853407-HIGHLANDER-by-Rohit-Sharma-Men-White--Blue-Slim-Fit-Checked--1.j",
+  "brand_box": "12323chacha",
+  "brand": "blue",
+  "color": "Red",
+  "size": "M",
+  "serial_no": "",
+  "check_damaged_product": 0
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

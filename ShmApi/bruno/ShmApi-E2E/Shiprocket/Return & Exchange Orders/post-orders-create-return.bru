@@ -1,0 +1,83 @@
+meta {
+  name: POST orders/create/return
+  type: http
+  seq: 221
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/create/return
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_id": "r121579B09ap3o",
+  "order_date": "2021-12-30",
+  "channel_id": "27202",
+  "pickup_customer_name": "iron man",
+  "pickup_last_name": "",
+  "company_name":"iorn pvt ltd",
+  "pickup_address": "b 123",
+  "pickup_address_2": "",
+  "pickup_city": "Delhi",
+  "pickup_state": "New Delhi",
+  "pickup_country": "India",
+  "pickup_pincode": 110030,
+  "pickup_email": "deadpool@red.com",
+  "pickup_phone": "9810363552",
+  "pickup_isd_code": "91",
+  "shipping_customer_name": "Jax",
+  "shipping_last_name": "Doe",
+  "shipping_address": "Castle",
+  "shipping_address_2": "Bridge",
+  "shipping_city": "ghaziabad",
+  "shipping_country": "India",
+  "shipping_pincode": 201005,
+  "shipping_state": "Uttarpardesh",
+  "shipping_email": "kumar.abhishek@shiprocket.com",
+  "shipping_isd_code": "91",
+  "shipping_phone": 8888888888,
+  "order_items": [
+    {
+      "sku": "WSH234",
+      "name": "shoes",
+      "units": 2,
+      "selling_price": 100,
+      "discount": 0,
+      "qc_enable":true,
+      "hsn": "123",
+      "brand":"",
+      "qc_size":"43"
+       }
+    ],
+  "payment_method": "PREPAID",
+  "total_discount": "0",
+  "sub_total": 400,
+  "length": 11,
+  "breadth": 11,
+  "height": 11,
+  "weight": 0.5
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

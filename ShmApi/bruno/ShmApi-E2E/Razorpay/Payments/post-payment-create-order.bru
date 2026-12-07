@@ -1,0 +1,53 @@
+meta {
+  name: POST /api/payments/razorpay/orders
+  type: http
+  seq: 115
+}
+
+post {
+  url: {{baseUrl}}/api/payments/razorpay/orders
+  body: json
+  auth: none
+}
+
+body:json {
+{
+  "shipping": {
+    "firstName": "Bruno",
+    "lastName": "Test",
+    "email": "{{manualEmail}}",
+    "phone": "{{manualPhone}}",
+    "address1": "123 Example Street",
+    "address2": "",
+    "landmark": "",
+    "city": "Delhi",
+    "state": "Delhi",
+    "country": "India",
+    "pincode": "110001"
+  },
+  "items": [
+    {
+      "productId": "{{checkoutProductId}}",
+      "size": "250g",
+      "quantity": 1
+    }
+  ]
+}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowRazorpayWrites") !== "true") {
+    throw new Error("Payment-order creation is disabled by default. Review the test order and set allowRazorpayWrites=true to send it.");
+  }
+}
+
+tests {
+  test("payment-order creation does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

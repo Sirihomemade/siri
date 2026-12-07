@@ -1,0 +1,39 @@
+meta {
+  name: PATCH orders/address/pickup
+  type: http
+  seq: 205
+}
+
+patch {
+  url: https://apiv2.shiprocket.in/v1/external/orders/address/pickup
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_id": [],
+  "pickup_location": ""
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

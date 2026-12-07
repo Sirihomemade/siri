@@ -1,0 +1,30 @@
+meta {
+  name: GET orders/processing/return
+  type: http
+  seq: 224
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/orders/processing/return
+  body: none
+  auth: bearer
+}
+
+params:query {
+  page: 1
+  per_page: 5
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

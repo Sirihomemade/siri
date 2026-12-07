@@ -1,0 +1,25 @@
+meta {
+  name: GET /api/razorpay/{route}
+  type: http
+  seq: 110
+}
+
+get {
+  url: {{baseUrl}}/api/razorpay/{{razorpayRoute}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("Razorpay GET proxy does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

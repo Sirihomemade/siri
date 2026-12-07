@@ -1,0 +1,40 @@
+@ShmApi_HostAddress = http://localhost:5156
+
+### Health
+GET {{ShmApi_HostAddress}}/api/health
+Accept: application/json
+
+### List products (requires a configured Azure SQL connection)
+GET {{ShmApi_HostAddress}}/api/products
+Accept: application/json
+
+### Create a product (requires a bearer token and Azure SQL)
+POST {{ShmApi_HostAddress}}/api/products
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Sample handmade product",
+  "price": 25.00,
+  "description": "Replace this sample with a real product.",
+  "imageUrl": null
+}
+
+### Start Google sign-in (requires Google OAuth configuration)
+GET {{ShmApi_HostAddress}}/api/auth/google/start
+
+### Get a Razorpay OAuth authorization URL (administrator bearer token required)
+GET {{ShmApi_HostAddress}}/api/razorpay/oauth/authorize-url?redirect_uri=https%3A%2F%2Fexample.com%2Fcallback&state=replace-with-random-state&scope%5B%5D=read_write
+Authorization: Bearer {{accessToken}}
+
+### Forward an API request to Razorpay
+GET {{ShmApi_HostAddress}}/api/razorpay/v1/orders
+Authorization: Bearer {{accessToken}}
+
+### Sign in to Shiprocket and cache its bearer token
+POST {{ShmApi_HostAddress}}/api/shiprocket/auth/login
+Authorization: Bearer {{accessToken}}
+
+### Forward a request to Shiprocket
+GET {{ShmApi_HostAddress}}/api/shiprocket/orders
+Authorization: Bearer {{accessToken}}

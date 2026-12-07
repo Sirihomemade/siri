@@ -1,0 +1,42 @@
+meta {
+  name: PATCH /api/crm/checkout-pricing
+  type: http
+  seq: 106
+}
+
+patch {
+  url: {{baseUrl}}/api/crm/checkout-pricing
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+{
+  "deliveryFee": 50,
+  "freeShippingThreshold": 999,
+  "gstRate": 0,
+  "pricesIncludeGst": false,
+  "taxShipping": false
+}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowCrmWrites") !== "true") {
+    throw new Error("CRM pricing changes are disabled by default. Review values and set allowCrmWrites=true to save them.");
+  }
+}
+
+tests {
+  test("pricing update does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

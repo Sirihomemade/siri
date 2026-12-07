@@ -1,0 +1,107 @@
+meta {
+  name: POST shipments/create/forward-shipment
+  type: http
+  seq: 235
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/shipments/create/forward-shipment
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "mode": "",
+  "request_pickup": "",
+  "print_label": "",
+  "generate_manifest": "",
+  "ewaybill_no": "",
+  "courier_id": "",
+  "reseller_name": "",
+  "order_id": "",
+  "isd_code": "",
+  "billing_isd_code": "",
+  "order_date": "",
+  "channel_id": "",
+  "company_name": "",
+  "billing_customer_name": "",
+  "billing_last_name": "",
+  "billing_address": "",
+  "billing_address_2": "",
+  "billing_city": "",
+  "billing_state": "",
+  "billing_country": "",
+  "billing_pincode": "",
+  "billing_email": "",
+  "billing_phone": "",
+  "billing_alternate_phone": "",
+  "shipping_is_billing": "1",
+  "shipping_customer_name": "",
+  "shipping_last_name": "",
+  "shipping_address": "",
+  "shipping_address_2": "",
+  "shipping_city": "",
+  "shipping_state": "",
+  "shipping_country": "",
+  "shipping_pincode": "",
+  "shipping_email": "",
+  "shipping_phone": "",
+  "order_items": [
+    {
+      "name": "",
+      "sku": "",
+      "units": "",
+      "hsn": "",
+      "selling_price": "",
+      "tax": "",
+      "discount": ""
+    }
+  ],
+  "payment_method": "",
+  "shipping_charges": "",
+  "giftwrap_charges": "",
+  "transaction_charges": "",
+  "total_discount": "",
+  "sub_total": "",
+  "weight": "",
+  "length": "",
+  "breadth": "",
+  "height": "",
+  "pickup_location": "",
+  "customer_gstin": "",
+  "vendor_details": {
+    "email": "",
+    "phone": "",
+    "name": "",
+    "address": "",
+    "address_2": "",
+    "city": "",
+    "state": "",
+    "country": "",
+    "pin_code": "",
+    "pickup_location": ""
+  }
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

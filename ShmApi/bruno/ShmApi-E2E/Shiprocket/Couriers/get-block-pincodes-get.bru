@@ -1,0 +1,30 @@
+meta {
+  name: GET block-pincodes/get
+  type: http
+  seq: 217
+}
+
+get {
+  url: https://serviceability.shiprocket.in/v1/external/block-pincodes/get
+  body: none
+  auth: bearer
+}
+
+params:query {
+  per_page: 15
+  current_page: 1
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

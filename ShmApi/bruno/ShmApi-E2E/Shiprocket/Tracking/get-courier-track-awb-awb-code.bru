@@ -1,0 +1,25 @@
+meta {
+  name: GET courier/track/awb/{{awb_code}}
+  type: http
+  seq: 240
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/courier/track/awb/{{awb_code}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

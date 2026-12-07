@@ -6,14 +6,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "setup": "npm install",
-    "postinstall": "npm run install:apps",
-    "install:apps": "npm install --include=dev --prefix shfui && npm install --omit=dev --prefix shfapi",
-    "dev": "concurrently -k -n SHFAPI,SHFUI \"cd shfapi && npm run dev\" \"cd shfui && npm run dev\"",
-    "build": "cd shfui && npm run build",
-    "test": "cd shfapi && npm test",
-    "start:api": "cd shfapi && npm start",
-    "start": "node shfapi/server/index.js"
+    "setup": "npm install && npm ci --prefix ShmUi && dotnet restore ShmApi\\ShmApi.csproj",
+    "dev": "concurrently -k -n SHMAPI,SHMUI \"dotnet watch --project ShmApi\\ShmApi.csproj run --launch-profile http\" \"npm run dev --prefix ShmUi\"",
+    "build": "npm run build:ui && npm run build:api",
+    "build:ui": "npm run build --prefix ShmUi",
+    "build:api": "dotnet build ShmApi\\ShmApi.csproj",
+    "test": "dotnet test ShmApi\\ShmApi.sln -p:IncludeTests=true",
+    "start:api": "dotnet run --project ShmApi\\ShmApi.csproj --launch-profile http",
+    "start": "npm run dev"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

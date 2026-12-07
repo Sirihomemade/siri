@@ -1,0 +1,39 @@
+meta {
+  name: POST ndr/{{awb}}/action
+  type: http
+  seq: 239
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/ndr/{{awb}}/action
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+   "action": "",
+   "comments": ""
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

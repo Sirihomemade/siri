@@ -1,0 +1,25 @@
+meta {
+  name: POST /api/auth/logout (manual session)
+  type: http
+  seq: 104
+}
+
+post {
+  url: {{baseUrl}}/api/auth/logout
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{userToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("logout succeeds or reports a client-side auth error", function() {
+    expect(res.getStatus()).to.be.oneOf([204, 401]);
+  });
+}

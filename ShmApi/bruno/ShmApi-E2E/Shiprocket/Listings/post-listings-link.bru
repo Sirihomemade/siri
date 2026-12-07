@@ -1,0 +1,43 @@
+meta {
+  name: POST listings/link
+  type: http
+  seq: 279
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/listings/link
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+	"product_id": "",
+	"listing_id": "",
+	"ID": ""
+
+
+	
+}
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

@@ -1,0 +1,29 @@
+meta {
+  name: POST /api/auth/login (manual login)
+  type: http
+  seq: 102
+}
+
+post {
+  url: {{baseUrl}}/api/auth/login
+  body: json
+  auth: none
+}
+
+body:json {
+{
+  "email": "{{manualEmail}}",
+  "password": "{{manualPassword}}"
+}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+tests {
+  test("login does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

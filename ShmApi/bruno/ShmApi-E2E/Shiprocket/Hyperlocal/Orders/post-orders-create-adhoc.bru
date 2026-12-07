@@ -1,0 +1,97 @@
+meta {
+  name: POST orders/create/adhoc
+  type: http
+  seq: 246
+}
+
+post {
+  url: https://apiv2.shiprocket.in/v1/external/orders/create/adhoc
+  body: json
+  auth: bearer
+}
+
+body:json {
+{
+  "order_id": "{{order_id}}",
+  "order_date": "2026-01-01 11:11",
+  "pickup_location": "{{pickup_location}}",
+  "comment": "Reseller: Example Store",
+  "reseller_name": "Example Store",
+  "company_name": "Example Company",
+  "billing_customer_name": "Test Customer",
+  "billing_last_name": "Example",
+  "billing_address": "221 Example Street",
+  "billing_address_2": "Near Example Market",
+  "billing_city": "New Delhi",
+  "billing_pincode": 110002,
+  "billing_state": "Delhi",
+  "billing_country": "India",
+  "billing_email": "test@example.com",
+  "billing_phone": 9876543210,
+  "billing_alternate_phone": 9876543211,
+  "billing_isd_code": "+91",
+  "shipping_is_billing": true,
+  "shipping_customer_name": "",
+  "shipping_last_name": "",
+  "shipping_address": "",
+  "shipping_address_2": "",
+  "shipping_city": "",
+  "shipping_pincode": "",
+  "shipping_country": "",
+  "shipping_state": "",
+  "shipping_email": "",
+  "shipping_phone": "",
+  "longitude": 77.06745147705078,
+  "latitude": 28.50724220275879,
+  "order_items": [
+    {
+      "name": "Example Product",
+      "sku": "{{product_sku}}",
+      "units": 10,
+      "selling_price": 900,
+      "discount": 10,
+      "tax": 5,
+      "hsn": 44122
+    }
+  ],
+  "payment_method": "Prepaid",
+  "shipping_charges": 5,
+  "giftwrap_charges": 5,
+  "transaction_charges": 5,
+  "total_discount": 15,
+  "sub_total": 9010,
+  "length": 10,
+  "breadth": 10,
+  "height": 10,
+  "weight": 2.5,
+  "ewaybill_no": "K92373490",
+  "customer_gstin": "29ABCDE1234F2Z5",
+  "invoice_number": "INV-EXAMPLE-001",
+  "order_type": "ESSENTIALS",
+  "checkout_shipping_method": "SR_STANDARD",
+  "what3words_address": "toddler.geologist.animated",
+  "is_insurance_opt": false,
+  "is_document": 0,
+  "shipping_method": "HL"
+}
+}
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+}
+
+script:pre-request {
+  if (bru.getEnvVar("allowDirectShiprocketWrites") !== "true") {
+    throw new Error("Direct Shiprocket writes are disabled. Review this live-account request and set allowDirectShiprocketWrites=true to enable it.");
+  }
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

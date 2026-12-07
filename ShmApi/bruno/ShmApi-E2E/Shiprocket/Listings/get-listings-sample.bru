@@ -1,0 +1,25 @@
+meta {
+  name: GET listings/sample
+  type: http
+  seq: 283
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/listings/sample
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

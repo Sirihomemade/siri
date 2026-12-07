@@ -1,0 +1,25 @@
+meta {
+  name: GET courier/track/shipment/{{shipment_id}}
+  type: http
+  seq: 242
+}
+
+get {
+  url: https://apiv2.shiprocket.in/v1/external/courier/track/shipment/{{shipment_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{shiprocketToken}}
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("does not return a server error", function() {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}
