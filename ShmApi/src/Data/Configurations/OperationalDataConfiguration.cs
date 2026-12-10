@@ -16,7 +16,7 @@ public sealed class CheckoutPricingConfiguration : IEntityTypeConfiguration<Chec
         builder.HasData(new
         {
             Id = 1,
-            Configured = false,
+            Configured = true,
             DeliveryFee = 0m,
             FreeShippingThreshold = 999m,
             GstRate = 0m,

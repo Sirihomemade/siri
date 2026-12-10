@@ -43,7 +43,8 @@ public static class CheckoutQuoteCalculator
         bool includePendingReservations,
         out CheckoutQuoteResponse quote,
         out string error,
-        DateTime? nowUtc = null)
+        DateTime? nowUtc = null,
+        decimal? deliveryFeeOverride = null)
     {
         quote = new CheckoutQuoteResponse();
         error = string.Empty;
@@ -162,9 +163,16 @@ public static class CheckoutQuoteCalculator
             discount = Math.Round(Math.Min(rawDiscount, MaximumDiscount), 2, MidpointRounding.AwayFromZero);
         }
 
+        var baseDeliveryFee = deliveryFeeOverride ?? settings.DeliveryFee;
+        if (baseDeliveryFee < 0)
+        {
+            error = "Shipping rates are invalid. Please try again.";
+            return false;
+        }
+
         var deliveryFee = settings.FreeShippingThreshold > 0 && subtotal >= settings.FreeShippingThreshold
             ? 0
-            : settings.DeliveryFee;
+            : baseDeliveryFee;
         var discountedSubtotal = subtotal - discount;
         var itemGst = settings.PricesIncludeGst
             ? Math.Round(discountedSubtotal * settings.GstRate / (100 + settings.GstRate), 2, MidpointRounding.AwayFromZero)

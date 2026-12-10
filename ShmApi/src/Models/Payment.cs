@@ -16,6 +16,12 @@ public class Payment
     public string Status { get; set; } = "pending";
     public string? OrderId { get; set; }
     public string? PaymentId { get; set; }
+    public int? ShippingCourierCompanyId { get; set; }
+    public string? ShippingCourierName { get; set; }
+    public string? EstimatedDeliveryDays { get; set; }
+    public DateTimeOffset? EstimatedDeliveryDate { get; set; }
+    public string OrderCreationStatus { get; set; } = "not_started";
+    public string? OrderCreationError { get; set; }
     public List<FailedAttempt> FailedAttempts { get; set; } = new();
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

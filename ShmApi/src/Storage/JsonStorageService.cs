@@ -5,6 +5,7 @@ namespace ShmApi.Services;
 public class JsonStorageService : IStorageService
 {
     private readonly string _dataPath;
+    private readonly SemaphoreSlim _paymentCommitLock = new(1, 1);
     private List<Product> _products = new();
     private List<Customer> _customers = new();
     private List<Order> _orders = new();
@@ -15,6 +16,7 @@ public class JsonStorageService : IStorageService
     private List<ShiprocketApiSnapshot> _shiprocketApiSnapshots = new();
     private StorefrontAnnouncement _storefrontAnnouncement = new();
     private StorefrontFooterSettings _storefrontFooterSettings = new();
+    private StoreShippingSettings _storeShippingSettings = new();
 
     public JsonStorageService(IConfiguration configuration)
     {
@@ -58,6 +60,7 @@ public class JsonStorageService : IStorageService
             _shiprocketApiSnapshots = data.ShiprocketApiSnapshots ?? new();
             _storefrontAnnouncement = data.StorefrontAnnouncement ?? new StorefrontAnnouncement();
             _storefrontFooterSettings = data.StorefrontFooterSettings ?? new StorefrontFooterSettings();
+            _storeShippingSettings = data.StoreShippingSettings ?? new StoreShippingSettings();
             if (string.Equals(_storefrontAnnouncement.BackgroundColor, "#617862", StringComparison.OrdinalIgnoreCase))
             {
                 _storefrontAnnouncement.BackgroundColor = "#557b3e";
@@ -116,7 +119,7 @@ public class JsonStorageService : IStorageService
         {
             _checkoutPricing = new CheckoutPricing
             {
-                Configured = false,
+                Configured = true,
                 DeliveryFee = 0,
                 FreeShippingThreshold = 999,
                 GstRate = 0,
@@ -150,6 +153,98 @@ public class JsonStorageService : IStorageService
     public Task<List<Payment>> GetPaymentsAsync() => Task.FromResult(_payments);
     public Task SavePaymentsAsync(List<Payment> payments) { _payments = payments; return SaveAsync(); }
 
+    public async Task<PaymentOrderCommitResult> CommitPaidOrderAsync(
+        string gatewayOrderId,
+        string paymentId,
+        Order order)
+    {
+        await _paymentCommitLock.WaitAsync();
+        try
+        {
+            var paymentIndex = _payments.FindIndex(payment => payment.GatewayOrderId == gatewayOrderId);
+            if (paymentIndex < 0)
+            {
+                return new(PaymentOrderCommitStatus.PaymentNotFound, null);
+            }
+
+            var payment = _payments[paymentIndex];
+            if (!string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(payment.PaymentId, paymentId, StringComparison.Ordinal))
+            {
+                return new(PaymentOrderCommitStatus.PaymentStateConflict, null);
+            }
+
+            var orderId = string.IsNullOrWhiteSpace(payment.OrderId) ? order.Id : payment.OrderId;
+            var existingOrder = _orders.FirstOrDefault(candidate => candidate.Id == orderId);
+            if (existingOrder is not null)
+            {
+                return string.Equals(existingOrder.PaymentId, paymentId, StringComparison.Ordinal)
+                    ? new(PaymentOrderCommitStatus.AlreadyCreated, existingOrder)
+                    : new(PaymentOrderCommitStatus.OrderIdConflict, null);
+            }
+
+            var quantities = order.Items
+                .GroupBy(item => item.ProductId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Sum(item => item.Quantity), StringComparer.Ordinal);
+            if (quantities.Any(quantity =>
+                    quantity.Value <= 0 ||
+                    _products.All(product => product.Id != quantity.Key) ||
+                    _products.First(product => product.Id == quantity.Key).Stock < quantity.Value))
+            {
+                return new(PaymentOrderCommitStatus.InventoryUnavailable, null);
+            }
+
+            var nextProducts = _products.Select(product => new Product
+            {
+                Id = product.Id,
+                Name = product.Name,
+                Category = product.Category,
+                Price = product.Price,
+                Price500 = product.Price500,
+                CompareAt = product.CompareAt,
+                Image = product.Image,
+                Description = product.Description,
+                Stock = product.Stock - quantities.GetValueOrDefault(product.Id),
+                Rating = product.Rating,
+                Badge = product.Badge
+            }).ToList();
+            var nextPayments = _payments.ToList();
+            var nextPayment = ClonePayment(payment);
+            nextPayment.OrderId = orderId;
+            nextPayment.OrderCreationStatus = "created";
+            nextPayment.OrderCreationError = null;
+            nextPayments[paymentIndex] = nextPayment;
+            order.Id = orderId;
+            order.PaymentId = paymentId;
+            var nextOrders = _orders.ToList();
+            nextOrders.Insert(0, order);
+
+            var previousProducts = _products;
+            var previousPayments = _payments;
+            var previousOrders = _orders;
+            _products = nextProducts;
+            _payments = nextPayments;
+            _orders = nextOrders;
+            try
+            {
+                await SaveAsync();
+            }
+            catch
+            {
+                _products = previousProducts;
+                _payments = previousPayments;
+                _orders = previousOrders;
+                throw;
+            }
+
+            return new(PaymentOrderCommitStatus.Created, order);
+        }
+        finally
+        {
+            _paymentCommitLock.Release();
+        }
+    }
+
     public Task<CheckoutPricing> GetCheckoutPricingAsync() => Task.FromResult(_checkoutPricing);
     public Task SaveCheckoutPricingAsync(CheckoutPricing pricing) { _checkoutPricing = pricing; return SaveAsync(); }
 
@@ -165,6 +260,60 @@ public class JsonStorageService : IStorageService
     public Task SaveStorefrontAnnouncementAsync(StorefrontAnnouncement announcement) { _storefrontAnnouncement = announcement; return SaveAsync(); }
     public Task<StorefrontFooterSettings> GetStorefrontFooterSettingsAsync() => Task.FromResult(_storefrontFooterSettings);
     public Task SaveStorefrontFooterSettingsAsync(StorefrontFooterSettings settings) { _storefrontFooterSettings = settings; return SaveAsync(); }
+    public Task<StoreShippingSettings> GetStoreShippingSettingsAsync() => Task.FromResult(_storeShippingSettings);
+    public Task SaveStoreShippingSettingsAsync(StoreShippingSettings settings) { _storeShippingSettings = settings; return SaveAsync(); }
+
+    private static Payment ClonePayment(Payment payment) => new()
+    {
+        GatewayOrderId = payment.GatewayOrderId,
+        Receipt = payment.Receipt,
+        Subtotal = payment.Subtotal,
+        DeliveryFee = payment.DeliveryFee,
+        DiscountAmount = payment.DiscountAmount,
+        CouponCode = payment.CouponCode,
+        GstRate = payment.GstRate,
+        GstAmount = payment.GstAmount,
+        Total = payment.Total,
+        Items = payment.Items.Select(item => new OrderItem
+        {
+            ProductId = item.ProductId,
+            Name = item.Name,
+            Size = item.Size,
+            Price = item.Price,
+            Image = item.Image,
+            Quantity = item.Quantity
+        }).ToList(),
+        Shipping = new ShippingDetails
+        {
+            FirstName = payment.Shipping.FirstName,
+            LastName = payment.Shipping.LastName,
+            Email = payment.Shipping.Email,
+            Phone = payment.Shipping.Phone,
+            Address1 = payment.Shipping.Address1,
+            Address2 = payment.Shipping.Address2,
+            Landmark = payment.Shipping.Landmark,
+            City = payment.Shipping.City,
+            State = payment.Shipping.State,
+            Country = payment.Shipping.Country,
+            Pincode = payment.Shipping.Pincode
+        },
+        Status = payment.Status,
+        OrderId = payment.OrderId,
+        PaymentId = payment.PaymentId,
+        ShippingCourierCompanyId = payment.ShippingCourierCompanyId,
+        ShippingCourierName = payment.ShippingCourierName,
+        EstimatedDeliveryDays = payment.EstimatedDeliveryDays,
+        EstimatedDeliveryDate = payment.EstimatedDeliveryDate,
+        OrderCreationStatus = payment.OrderCreationStatus,
+        OrderCreationError = payment.OrderCreationError,
+        FailedAttempts = payment.FailedAttempts.Select(attempt => new FailedAttempt
+        {
+            PaymentId = attempt.PaymentId,
+            CreatedAt = attempt.CreatedAt,
+            Reason = attempt.Reason
+        }).ToList(),
+        CreatedAt = payment.CreatedAt
+    };
 
     private async Task SaveAsync()
     {
@@ -179,7 +328,8 @@ public class JsonStorageService : IStorageService
             ProductSearches = _productSearches,
             ShiprocketApiSnapshots = _shiprocketApiSnapshots,
             StorefrontAnnouncement = _storefrontAnnouncement,
-            StorefrontFooterSettings = _storefrontFooterSettings
+            StorefrontFooterSettings = _storefrontFooterSettings,
+            StoreShippingSettings = _storeShippingSettings
         };
 
         var json = System.Text.Json.JsonSerializer.Serialize(data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
@@ -229,5 +379,6 @@ public class JsonStorageService : IStorageService
         public List<ShiprocketApiSnapshot> ShiprocketApiSnapshots { get; set; } = new();
         public StorefrontAnnouncement StorefrontAnnouncement { get; set; } = new();
         public StorefrontFooterSettings StorefrontFooterSettings { get; set; } = new();
+        public StoreShippingSettings StoreShippingSettings { get; set; } = new();
     }
 }

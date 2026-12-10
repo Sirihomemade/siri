@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 
 namespace ShmApi.Integrations.Shiprocket;
@@ -21,13 +22,20 @@ public sealed class ShiprocketGatewayService(
 
     public async Task<string> GetTokenAsync(CancellationToken cancellationToken)
     {
-        var email = options.CurrentValue.Email;
-        var password = options.CurrentValue.Password;
+        var credentials = options.CurrentValue;
+        var email = credentials.Email;
+        var password = credentials.Password;
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
         {
             throw new ShiprocketApiException(
                 StatusCodes.Status503ServiceUnavailable,
                 "Shiprocket is not configured. Set its email and password.");
+        }
+        if (string.IsNullOrWhiteSpace(credentials.LoginBearerToken))
+        {
+            throw new ShiprocketApiException(
+                StatusCodes.Status503ServiceUnavailable,
+                "Shiprocket is not configured. Set its login bearer token.");
         }
 
         await _authenticationLock.WaitAsync(cancellationToken);
@@ -38,9 +46,17 @@ public sealed class ShiprocketGatewayService(
                 return _token!;
             }
 
+            using var loginRequest = new HttpRequestMessage(HttpMethod.Post, TokenLoginEndpoint)
+            {
+                Content = JsonContent.Create(new ShiprocketLoginRequest(email, password))
+            };
+            loginRequest.Headers.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                credentials.LoginBearerToken.Trim());
+
             using var response = await httpClientFactory
                 .CreateClient(nameof(ShiprocketGatewayService))
-                .PostAsJsonAsync(TokenLoginEndpoint, new { email, password }, cancellationToken);
+                .SendAsync(loginRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 throw new ShiprocketApiException(
@@ -134,7 +150,17 @@ public sealed class ShiprocketGatewayService(
 
     private static string NormalizeRoute(string route)
     {
-        var normalized = route.Trim('/');
+        var normalized = route.TrimStart('/');
+        const string externalPrefix = "v1/external/";
+        while (normalized.StartsWith(externalPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[externalPrefix.Length..];
+        }
+        if (normalized.Equals("v1/external", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = string.Empty;
+        }
+
         if (string.IsNullOrWhiteSpace(normalized) ||
             normalized.Length > 512 ||
             normalized.Any(char.IsControl) ||
@@ -190,4 +216,8 @@ public sealed class ShiprocketGatewayService(
     private static ShiprocketApiException InvalidRoute() =>
         new(StatusCodes.Status400BadRequest,
             "Provide a valid Shiprocket external API route. Authentication routes are managed by this API.");
+
+    private sealed record ShiprocketLoginRequest(
+        [property: JsonPropertyName("Email")] string Email,
+        [property: JsonPropertyName("Password")] string Password);
 }

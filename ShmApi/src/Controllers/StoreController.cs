@@ -90,6 +90,53 @@ public sealed class ShmStoreController(IStorageService storage) : ControllerBase
         return Ok(request);
     }
 
+    [HttpGet("api/storefront/shipping-policy")]
+    [AllowAnonymous]
+    public async Task<ActionResult<ReturnPolicyResponse>> GetShippingPolicy(CancellationToken cancellationToken)
+    {
+        var settings = await storage.GetStoreShippingSettingsAsync();
+        return Ok(new ReturnPolicyResponse(settings.CustomerReturnsEnabled, settings.ReturnWindowDays));
+    }
+
+    [HttpGet("api/crm/shipping-settings")]
+    [Authorize(Policy = "Administrators")]
+    public async Task<ActionResult<StoreShippingSettingsResponse>> GetShippingSettings(CancellationToken cancellationToken)
+    {
+        var settings = await storage.GetStoreShippingSettingsAsync();
+        return Ok(ToShippingSettingsResponse(settings));
+    }
+
+    [HttpPatch("api/crm/shipping-settings")]
+    [Authorize(Policy = "Administrators")]
+    public async Task<ActionResult<StoreShippingSettingsResponse>> UpdateShippingSettings(
+        [FromBody] UpdateStoreShippingSettingsRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ReturnWindowDays is < 1 or > 90)
+        {
+            return BadRequest(new { error = "Return window must be between 1 and 90 days." });
+        }
+
+        if (request.PackageLengthCm is <= 0 or > 200 ||
+            request.PackageBreadthCm is <= 0 or > 200 ||
+            request.PackageHeightCm is <= 0 or > 200)
+        {
+            return BadRequest(new { error = "Enter package length, breadth, and height between 0.1 and 200 cm." });
+        }
+
+        var settings = new StoreShippingSettings
+        {
+            CustomerReturnsEnabled = request.CustomerReturnsEnabled,
+            ReturnWindowDays = request.ReturnWindowDays,
+            PickupPincode = "560015",
+            PackageLengthCm = request.PackageLengthCm,
+            PackageBreadthCm = request.PackageBreadthCm,
+            PackageHeightCm = request.PackageHeightCm,
+        };
+        await storage.SaveStoreShippingSettingsAsync(settings);
+        return Ok(ToShippingSettingsResponse(settings));
+    }
+
     [HttpGet("api/orders/all")]
     [Authorize(Policy = "Administrators")]
     public async Task<ActionResult<List<Order>>> GetAllOrders()
@@ -102,23 +149,23 @@ public sealed class ShmStoreController(IStorageService storage) : ControllerBase
         [FromQuery] string? email,
         [FromQuery(Name = "id")] string? identifier)
     {
-        if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(identifier))
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(identifier))
         {
-            return Ok(new List<Order>());
+            return BadRequest(new { error = "Enter the order email and order number, Shiprocket ID, or AWB." });
         }
 
         var orders = await storage.GetOrdersAsync();
-        if (!string.IsNullOrWhiteSpace(email))
-        {
-            orders = orders.Where(order =>
-                string.Equals(order.Email, email.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        }
-        if (!string.IsNullOrWhiteSpace(identifier))
-        {
-            orders = orders.Where(order =>
-                order.Id.Contains(identifier.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        }
-        return Ok(orders);
+        var matchingOrders = orders.Where(order =>
+                string.Equals(order.Email, email.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(order.Id, identifier.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(order.ShiprocketOrderId, identifier.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(order.ShiprocketShipmentId, identifier.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(order.ShiprocketChannelOrderId, identifier.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(order.AwbCode, identifier.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(order.ReturnRequest?.AwbCode, identifier.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(order.ReturnRequest?.ReplacementShipment?.AwbCode, identifier.Trim(), StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        return Ok(matchingOrders);
     }
 
     [HttpPatch("api/orders/{id}")]
@@ -138,6 +185,10 @@ public sealed class ShmStoreController(IStorageService storage) : ControllerBase
         if (!string.IsNullOrWhiteSpace(request.Status))
         {
             order.Status = request.Status.Trim();
+            if (order.Status.Equals("Delivered", StringComparison.OrdinalIgnoreCase))
+            {
+                order.DeliveredAtUtc ??= DateTime.UtcNow;
+            }
             order.TrackingHistory ??= new List<TrackingEvent>();
             order.TrackingHistory.Add(new TrackingEvent
             {
@@ -151,61 +202,6 @@ public sealed class ShmStoreController(IStorageService storage) : ControllerBase
             order.Address = request.Address.Trim();
         }
 
-        await storage.SaveOrdersAsync(orders);
-        return Ok(order);
-    }
-
-    [HttpPost("api/orders/{id}/shiprocket")]
-    [Authorize(Policy = "Administrators")]
-    public async Task<ActionResult<Order>> RequestShipment(
-        string id)
-    {
-        var orders = await storage.GetOrdersAsync();
-        var order = orders.FirstOrDefault(item =>
-            string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
-        if (order is null)
-        {
-            return NotFound(new { error = "Order not found." });
-        }
-
-        order.PickupRequested = true;
-        order.ShiprocketStatus = "Pickup requested";
-        order.TrackingHistory ??= new List<TrackingEvent>();
-        order.TrackingHistory.Add(new TrackingEvent
-        {
-            Status = "Pickup requested",
-            Description = "Courier pickup requested.",
-            OccurredAt = DateTime.UtcNow
-        });
-        await storage.SaveOrdersAsync(orders);
-        return Ok(order);
-    }
-
-    [HttpPost("api/orders/{id}/tracking/refresh")]
-    public async Task<ActionResult<Order>> RefreshTracking(
-        string id,
-        [FromQuery] string? email)
-    {
-        var orders = await storage.GetOrdersAsync();
-        var order = orders.FirstOrDefault(item =>
-            string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase) &&
-            (string.IsNullOrWhiteSpace(email) ||
-             string.Equals(item.Email, email.Trim(), StringComparison.OrdinalIgnoreCase)));
-        if (order is null)
-        {
-            return NotFound(new { error = "Order not found." });
-        }
-
-        order.TrackingHistory ??= new List<TrackingEvent>();
-        if (order.TrackingHistory.Count == 0)
-        {
-            order.TrackingHistory.Add(new TrackingEvent
-            {
-                Status = order.Status,
-                Description = "Tracking refreshed.",
-                OccurredAt = DateTime.UtcNow
-            });
-        }
         await storage.SaveOrdersAsync(orders);
         return Ok(order);
     }
@@ -253,6 +249,46 @@ public sealed class ShmStoreController(IStorageService storage) : ControllerBase
         await storage.SaveProductSearchesAsync(searches);
         return Ok(new { recorded = true });
     }
+
+    private static StoreShippingSettingsResponse ToShippingSettingsResponse(StoreShippingSettings settings) =>
+        new(
+            settings.CustomerReturnsEnabled,
+            settings.ReturnWindowDays,
+            settings.PickupPincode,
+            settings.PackageLengthCm,
+            settings.PackageBreadthCm,
+            settings.PackageHeightCm);
+}
+
+/// <summary>Public storefront return-policy information.</summary>
+public sealed record ReturnPolicyResponse(bool Enabled, int ReturnWindowDays);
+
+/// <summary>Shipping settings returned to the CRM administrator.</summary>
+public sealed record StoreShippingSettingsResponse(
+    bool CustomerReturnsEnabled,
+    int ReturnWindowDays,
+    string PickupPincode,
+    decimal PackageLengthCm,
+    decimal PackageBreadthCm,
+    decimal PackageHeightCm);
+
+/// <summary>Shipping and returns settings submitted by a CRM administrator.</summary>
+public sealed record UpdateStoreShippingSettingsRequest
+{
+    /// <summary>Whether customers may request returns.</summary>
+    public required bool CustomerReturnsEnabled { get; init; }
+
+    /// <summary>Number of days after delivery during which returns may be requested.</summary>
+    public required int ReturnWindowDays { get; init; }
+
+    /// <summary>Length of the packed parcel in centimeters.</summary>
+    public required decimal PackageLengthCm { get; init; }
+
+    /// <summary>Breadth of the packed parcel in centimeters.</summary>
+    public required decimal PackageBreadthCm { get; init; }
+
+    /// <summary>Height of the packed parcel in centimeters.</summary>
+    public required decimal PackageHeightCm { get; init; }
 }
 
 public sealed class UpdateOrderStatusRequest

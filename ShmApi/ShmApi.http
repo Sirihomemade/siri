@@ -38,3 +38,41 @@ Authorization: Bearer {{accessToken}}
 ### Forward a request to Shiprocket
 GET {{ShmApi_HostAddress}}/api/shiprocket/orders
 Authorization: Bearer {{accessToken}}
+
+### Create a Razorpay checkout order (use a product ID and quote from the storefront)
+POST {{ShmApi_HostAddress}}/api/payments/razorpay/orders
+Content-Type: application/json
+
+{
+  "shipping": {
+    "firstName": "Test",
+    "lastName": "Customer",
+    "email": "buyer@example.com",
+    "phone": "+919876543210",
+    "address1": "7th Cross Road",
+    "address2": "",
+    "landmark": "",
+    "city": "Bengaluru",
+    "state": "Karnataka",
+    "country": "India",
+    "pincode": "560015"
+  },
+  "items": [
+    { "productId": "{{productId}}", "size": "250g", "quantity": 1 }
+  ],
+  "expectedShippingCourierCompanyId": {{courierCompanyId}},
+  "expectedShippingAmount": {{shippingAmount}},
+  "expectedDeliveryFee": {{deliveryFee}}
+}
+
+### Verify payment or retry paid-order placement (use values from the Razorpay callback)
+# The response contains paymentStatus, orderCreationStatus, and the actual order when created.
+# If paymentStatus is Paid but the order is not yet created, repeat verification; do not pay again.
+POST {{ShmApi_HostAddress}}/api/payments/razorpay/verify
+Content-Type: application/json
+
+{
+  "razorpayOrderId": "{{razorpayOrderId}}",
+  "razorpayPaymentId": "{{razorpayPaymentId}}",
+  "razorpaySignature": "{{razorpaySignature}}"
+}

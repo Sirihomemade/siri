@@ -38,6 +38,28 @@ public class CheckoutQuoteCalculatorTests
     }
 
     [Fact]
+    public void ShippingRateOverride_IsUsedUnlessFreeShippingThresholdApplies()
+    {
+        var (request, products, pricing) = CreateCheckout(600, "");
+        pricing.DeliveryFee = 20;
+
+        var priced = CheckoutQuoteCalculator.TryCalculate(
+            request, products, pricing, Array.Empty<Payment>(), true, out var quote, out _,
+            deliveryFeeOverride: 42.5m);
+
+        Assert.True(priced);
+        Assert.Equal(42.5m, quote.Pricing.DeliveryFee);
+
+        pricing.FreeShippingThreshold = 500;
+        var free = CheckoutQuoteCalculator.TryCalculate(
+            request, products, pricing, Array.Empty<Payment>(), true, out var freeQuote, out _,
+            deliveryFeeOverride: 42.5m);
+
+        Assert.True(free);
+        Assert.Equal(0m, freeQuote.Pricing.DeliveryFee);
+    }
+
+    [Fact]
     public void Coupon_IsRejectedBelowMinimumOrderValue()
     {
         var (request, products, pricing) = CreateCheckout(498, "SIRISLOVE");

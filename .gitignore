@@ -1,9 +1,30 @@
+# Node.js and Vite
 node_modules/
 dist/
-shfui/dist/
-shfapi/server/data.json
-shfapi/server/data.json.tmp
-shfapi/backups/
+.vite/
 *.tsbuildinfo
+npm-debug.log*
+
+# .NET build and test output
+bin/
+obj/
+TestResults/
+artifacts/
+publish/
+.vs/
+*.user
+*.suo
+*.pubxml.user
+*.PublishSettings
+
+# Local environment and secrets
 .env
 .env.*
+!.env.example
+!.env.*.example
+ShmApi/data.json
+
+# Logs and operating system files
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,80 @@
+@baseUrl = http://localhost:5156/api
+@adminToken = replace-with-local-admin-token
+@orderId = SHM-REPLACE-ME
+@customerEmail = customer@example.com
+
+### Public return policy
+GET {{baseUrl}}/storefront/shipping-policy
+
+### Read CRM shipping and returns settings
+GET {{baseUrl}}/crm/shipping-settings
+Authorization: Bearer {{adminToken}}
+
+### Update CRM shipping and returns settings
+PATCH {{baseUrl}}/crm/shipping-settings
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "customerReturnsEnabled": true,
+  "returnWindowDays": 7,
+  "pickupPincode": "560015",
+  "packageLengthCm": 20,
+  "packageBreadthCm": 15,
+  "packageHeightCm": 10
+}
+
+### Find an order using its exact order number or AWB and email
+GET {{baseUrl}}/orders?email={{customerEmail}}&id={{orderId}}
+
+### Create or resume the forward Shiprocket shipment (calls Shiprocket)
+POST {{baseUrl}}/orders/{{orderId}}/shiprocket
+Authorization: Bearer {{adminToken}}
+
+### Refresh forward carrier tracking
+POST {{baseUrl}}/orders/{{orderId}}/tracking/refresh?email={{customerEmail}}
+
+### Request a return for a delivered order
+POST {{baseUrl}}/orders/{{orderId}}/return-request?email={{customerEmail}}
+Content-Type: application/json
+
+{
+  "reason": "The parcel arrived damaged."
+}
+
+### Read the customer's return status
+GET {{baseUrl}}/orders/{{orderId}}/return-request?email={{customerEmail}}
+
+### Approve a return (calls Shiprocket to create reverse pickup)
+PATCH {{baseUrl}}/orders/{{orderId}}/return-request
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "decision": "approve",
+  "resolution": "Refund"
+}
+
+### Reject a return request
+PATCH {{baseUrl}}/orders/{{orderId}}/return-request
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "decision": "reject",
+  "rejectionReason": "The item is outside the return window."
+}
+
+### Refresh reverse shipment tracking
+POST {{baseUrl}}/orders/{{orderId}}/return-tracking/refresh?email={{customerEmail}}
+
+### Issue the approved refund after the return is delivered
+POST {{baseUrl}}/orders/{{orderId}}/return-request/refund
+Authorization: Bearer {{adminToken}}
+
+### Create the same-item replacement shipment for an approved exchange (calls Shiprocket)
+POST {{baseUrl}}/orders/{{orderId}}/return-request/exchange-shipment
+Authorization: Bearer {{adminToken}}
+
+### Refresh replacement shipment tracking
+POST {{baseUrl}}/orders/{{orderId}}/exchange-tracking/refresh?email={{customerEmail}}

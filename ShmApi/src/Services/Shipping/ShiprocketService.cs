@@ -136,7 +136,17 @@ public sealed class ShiprocketService : IShiprocketService
 
     private static string NormalizeRoute(string route)
     {
-        var normalized = route.Trim('/');
+        var normalized = route.TrimStart('/');
+        const string externalPrefix = "v1/external/";
+        while (normalized.StartsWith(externalPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[externalPrefix.Length..];
+        }
+        if (normalized.Equals("v1/external", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = string.Empty;
+        }
+
         if (string.IsNullOrWhiteSpace(normalized) ||
             normalized.Length > 512 ||
             normalized.Contains(':') ||

@@ -82,6 +82,40 @@ public sealed class JsonStorageServiceTests
         }
     }
 
+    [Fact]
+    public async Task ShippingAndReturnSettingsPersistAcrossStorageReloads()
+    {
+        var path = CreateTemporaryPath();
+        try
+        {
+            var service = CreateService(path);
+            await service.InitializeAsync();
+            await service.SaveStoreShippingSettingsAsync(new ShmApi.Models.StoreShippingSettings
+            {
+                CustomerReturnsEnabled = true,
+                ReturnWindowDays = 14,
+                PackageLengthCm = 21,
+                PackageBreadthCm = 16,
+                PackageHeightCm = 11,
+            });
+
+            var reloaded = CreateService(path);
+            await reloaded.InitializeAsync();
+            var settings = await reloaded.GetStoreShippingSettingsAsync();
+
+            Assert.True(settings.CustomerReturnsEnabled);
+            Assert.Equal(14, settings.ReturnWindowDays);
+            Assert.Equal("560015", settings.PickupPincode);
+            Assert.Equal(21, settings.PackageLengthCm);
+            Assert.Equal(16, settings.PackageBreadthCm);
+            Assert.Equal(11, settings.PackageHeightCm);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static ShmApi.Services.JsonStorageService CreateService(string path)
     {
         var configuration = new ConfigurationBuilder()

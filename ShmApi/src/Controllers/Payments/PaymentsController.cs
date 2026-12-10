@@ -3,6 +3,10 @@ using Microsoft.AspNetCore.Mvc;
 using ShmApi.Dtos;
 using ShmApi.Models;
 using ShmApi.Services;
+using ShmApi.Services.Shipping;
+using ShiprocketException = ShmApi.Integrations.Shiprocket.ShiprocketApiException;
+using RazorpayGatewayException = ShmApi.Integrations.Razorpay.RazorpayGatewayException;
+using ShiprocketServiceException = ShmApi.Services.ShiprocketApiException;
 
 namespace ShmApi.Controllers.Payments;
 
@@ -12,25 +16,47 @@ public class ShmPaymentsController : ControllerBase
 {
     private readonly IStorageService _storage;
     private readonly IRazorpayService _razorpay;
+    private readonly ICheckoutShippingService _shipping;
     private readonly IConfiguration _configuration;
     private readonly ILogger<ShmPaymentsController> _logger;
+    private readonly IShiprocketOrderWorkflowService _shiprocket;
     private static readonly ConcurrentDictionary<string, byte> _paymentVerifications = new();
     private static readonly SemaphoreSlim CouponOrderLock = new(1, 1);
 
-    public ShmPaymentsController(IStorageService storage, IRazorpayService razorpay, IConfiguration configuration, ILogger<ShmPaymentsController> logger)
+    public ShmPaymentsController(
+        IStorageService storage,
+        IRazorpayService razorpay,
+        ICheckoutShippingService shipping,
+        IConfiguration configuration,
+        ILogger<ShmPaymentsController> logger,
+        IShiprocketOrderWorkflowService shiprocket)
     {
         _storage = storage;
         _razorpay = razorpay;
+        _shipping = shipping;
         _configuration = configuration;
         _logger = logger;
+        _shiprocket = shiprocket;
     }
 
     [HttpPost("orders")]
-    public async Task<ActionResult> CreateOrder([FromBody] CheckoutRequest request)
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult> CreateOrder(
+        [FromBody] CheckoutRequest request,
+        CancellationToken cancellationToken)
     {
         if (request is null || request.Shipping is null)
         {
             return BadRequest(new { error = "Enter complete, valid shipping details." });
+        }
+        if (request.ExpectedShippingCourierCompanyId is null or <= 0 ||
+            request.ExpectedShippingAmount is null or < 0 ||
+            request.ExpectedDeliveryFee is null or < 0)
+        {
+            return BadRequest(new { error = "Review the shipping quote before starting payment." });
         }
 
         var shipping = request.Shipping;
@@ -65,9 +91,10 @@ public class ShmPaymentsController : ControllerBase
         try
         {
             var payments = await _storage.GetPaymentsAsync();
+            var products = await _storage.GetProductsAsync();
             if (!CheckoutQuoteCalculator.TryCalculate(
                     request,
-                    await _storage.GetProductsAsync(),
+                    products,
                     pricing,
                     payments,
                     includePendingReservations: true,
@@ -75,6 +102,60 @@ public class ShmPaymentsController : ControllerBase
                     out var error))
             {
                 return BadRequest(new { error });
+            }
+
+            CheckoutShippingRate? shippingRate;
+            try
+            {
+                var shippingSettings = await _storage.GetStoreShippingSettingsAsync();
+                shippingRate = await _shipping.GetCheapestRateAsync(
+                    shippingSettings.PickupPincode,
+                    shipping.Country,
+                    shipping.Pincode,
+                    quote.Pricing.Subtotal,
+                    request.Items,
+                    shippingSettings,
+                    cancellationToken);
+            }
+            catch (ShiprocketException exception)
+            {
+                _logger.LogWarning(exception, "Could not calculate payment shipping for pincode {Pincode}.", shipping.Pincode);
+                return StatusCode(exception.StatusCode, new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return BadRequest(new { error = exception.Message });
+            }
+
+            if (shippingRate is null)
+            {
+                return UnprocessableEntity(new
+                {
+                    error = "Sorry! Delivery service is currently unavailable for this PIN code. Please enter another delivery address."
+                });
+            }
+
+            if (!CheckoutQuoteCalculator.TryCalculate(
+                    request,
+                    products,
+                    pricing,
+                    payments,
+                    includePendingReservations: true,
+                    out quote,
+                    out error,
+                    deliveryFeeOverride: shippingRate.Amount))
+            {
+                return BadRequest(new { error });
+            }
+
+            if (request.ExpectedShippingCourierCompanyId != shippingRate.CourierCompanyId ||
+                request.ExpectedShippingAmount != shippingRate.Amount ||
+                request.ExpectedDeliveryFee != quote.Pricing.DeliveryFee)
+            {
+                return Conflict(new
+                {
+                    error = "Shipping rates changed since your review. Please go back, refresh the delivery quote, and review the updated total before paying."
+                });
             }
 
             var amountInPaise = (long)(quote.Pricing.Total * 100);
@@ -96,6 +177,10 @@ public class ShmPaymentsController : ControllerBase
                 GstRate = quote.Pricing.GstRate,
                 GstAmount = quote.Pricing.GstAmount,
                 Total = quote.Pricing.Total,
+                ShippingCourierCompanyId = shippingRate.CourierCompanyId,
+                ShippingCourierName = shippingRate.CourierName,
+                EstimatedDeliveryDays = shippingRate.EstimatedDeliveryDays,
+                EstimatedDeliveryDate = shippingRate.EstimatedDeliveryDate,
                 Items = quote.Items.Select(item => new Models.OrderItem
                 {
                     ProductId = item.ProductId,
@@ -120,6 +205,8 @@ public class ShmPaymentsController : ControllerBase
                     Pincode = shipping.Pincode
                 },
                 Status = "pending",
+                OrderId = $"SHM-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}",
+                OrderCreationStatus = "awaiting_payment",
                 FailedAttempts = new(),
                 CreatedAt = DateTime.UtcNow
             };
@@ -142,7 +229,13 @@ public class ShmPaymentsController : ControllerBase
                 currency = "INR",
                 name = "Siri's Home Foods",
                 description = "Secure checkout",
-                pricing = quote.Pricing
+                pricing = quote.Pricing,
+                shippingOption = new CheckoutShippingOptionDto(
+                    shippingRate.CourierName,
+                    shippingRate.CourierCompanyId,
+                    shippingRate.Amount,
+                    shippingRate.EstimatedDeliveryDays,
+                    shippingRate.EstimatedDeliveryDate)
             });
         }
         finally
@@ -152,7 +245,9 @@ public class ShmPaymentsController : ControllerBase
     }
 
     [HttpPost("verify")]
-    public async Task<ActionResult> VerifyPayment([FromBody] Dtos.PaymentVerifyRequest request)
+    public async Task<ActionResult> VerifyPayment(
+        [FromBody] Dtos.PaymentVerifyRequest request,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(request.RazorpayOrderId) ||
             string.IsNullOrEmpty(request.RazorpayPaymentId) ||
@@ -169,7 +264,20 @@ public class ShmPaymentsController : ControllerBase
             return StatusCode(503, new { error = "Razorpay is not configured on the API." });
         }
 
-        var isValid = await _razorpay.VerifySignatureAsync(request.RazorpayOrderId, request.RazorpayPaymentId, request.RazorpaySignature);
+        bool isValid;
+        try
+        {
+            isValid = await _razorpay.VerifySignatureAsync(
+                request.RazorpayOrderId,
+                request.RazorpayPaymentId,
+                request.RazorpaySignature);
+        }
+        catch (RazorpayGatewayException exception)
+        {
+            _logger.LogError(exception, "Razorpay signature verification failed for order {OrderId}.", request.RazorpayOrderId);
+            return StatusCode(exception.StatusCode, new { error = exception.Message });
+        }
+
         if (!isValid)
         {
             return BadRequest(new { error = "Payment signature is invalid." });
@@ -182,18 +290,33 @@ public class ShmPaymentsController : ControllerBase
             return NotFound(new { error = "Payment session not found or expired. Please start checkout again." });
         }
 
-        if (payment.Status == "paid")
+        if (string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(payment.OrderCreationStatus, "support_required", StringComparison.OrdinalIgnoreCase))
         {
-            var existingOrder = (await _storage.GetOrdersAsync()).FirstOrDefault(o => o.Id == payment.OrderId);
-            if (existingOrder != null && payment.PaymentId == request.RazorpayPaymentId)
-            {
-                return Ok(existingOrder);
-            }
+            return Accepted(VerificationResponse(
+                "Paid",
+                "Payment Successfully Received, but order placement needs store support. Please do not pay again.",
+                payment.OrderCreationStatus,
+                payment.OrderId,
+                null));
         }
 
-        if (payment.Status != "pending")
+        if (string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase) &&
+            payment.PaymentId is not null &&
+            !string.Equals(payment.PaymentId, request.RazorpayPaymentId, StringComparison.Ordinal))
         {
-            return Conflict(new { error = "This payment session is no longer available." });
+            return Conflict(new { error = "This checkout has already been paid with a different payment." });
+        }
+
+        if (!string.Equals(payment.Status, "pending", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase))
+        {
+            return Ok(VerificationResponse(
+                "Failed",
+                "This payment session is no longer available. Please start checkout again.",
+                payment.OrderCreationStatus,
+                payment.OrderId,
+                null));
         }
 
         if (!_paymentVerifications.TryAdd(payment.GatewayOrderId, 0))
@@ -215,29 +338,134 @@ public class ShmPaymentsController : ControllerBase
                 }
 
                 payment = latestPayment;
-                if (payment.Status == "paid")
+                if (string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase) &&
+                    payment.PaymentId is not null &&
+                    !string.Equals(payment.PaymentId, request.RazorpayPaymentId, StringComparison.Ordinal))
                 {
-                    var completedOrder = (await _storage.GetOrdersAsync()).FirstOrDefault(o => o.Id == payment.OrderId);
-                    if (completedOrder != null && payment.PaymentId == request.RazorpayPaymentId)
-                    {
-                        return Ok(completedOrder);
-                    }
+                    return Conflict(new { error = "This checkout has already been paid with a different payment." });
                 }
 
-                if (payment.Status != "pending")
+                if (!string.Equals(payment.Status, "pending", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Conflict(new { error = "This payment session is no longer available." });
+                    return Ok(VerificationResponse(
+                        "Failed",
+                        "This payment session is no longer available. Please start checkout again.",
+                        payment.OrderCreationStatus,
+                        payment.OrderId,
+                        null));
                 }
             }
 
-            var capturedPayment = await _razorpay.GetPaymentAsync(request.RazorpayPaymentId);
-
-            if (capturedPayment.OrderId != payment.GatewayOrderId ||
-                capturedPayment.Amount != Math.Round(payment.Total * 100) / 100 ||
-                capturedPayment.Currency != "INR" ||
-                capturedPayment.Status != "captured")
+            RazorpayPaymentDto capturedPayment;
+            try
             {
-                return Conflict(new { error = "Razorpay has not confirmed this payment as captured." });
+                capturedPayment = await _razorpay.GetPaymentAsync(request.RazorpayPaymentId);
+            }
+            catch (RazorpayGatewayException exception)
+            {
+                _logger.LogError(exception, "Could not verify Razorpay payment {PaymentId}.", request.RazorpayPaymentId);
+                return StatusCode(exception.StatusCode, new { error = "Razorpay could not verify the payment right now. Please check again shortly." });
+            }
+
+            if (!string.Equals(capturedPayment.Id, request.RazorpayPaymentId, StringComparison.Ordinal) ||
+                !string.Equals(capturedPayment.OrderId, payment.GatewayOrderId, StringComparison.Ordinal))
+            {
+                return Conflict(new { error = "Razorpay payment details do not match this checkout." });
+            }
+
+            if (string.Equals(capturedPayment.Status, "captured", StringComparison.OrdinalIgnoreCase) &&
+                (capturedPayment.Amount != payment.Total ||
+                 !string.Equals(capturedPayment.Currency, "INR", StringComparison.OrdinalIgnoreCase)))
+            {
+                payment.Status = "paid";
+                payment.PaymentId = request.RazorpayPaymentId;
+                payment.OrderId ??= $"SHM-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
+                payment.OrderCreationStatus = "support_required";
+                payment.OrderCreationError = "Razorpay confirmed a captured payment with a different amount or currency.";
+                try
+                {
+                    await _storage.SavePaymentsAsync(payments);
+                }
+                catch (IOException exception)
+                {
+                    _logger.LogError(exception, "Captured payment {PaymentId} with mismatched details could not be persisted.", request.RazorpayPaymentId);
+                }
+                catch (UnauthorizedAccessException exception)
+                {
+                    _logger.LogError(exception, "Captured payment {PaymentId} with mismatched details could not be saved.", request.RazorpayPaymentId);
+                }
+
+                return Accepted(VerificationResponse(
+                    "Paid",
+                    "Payment was received, but its amount or currency needs store review. Please do not pay again.",
+                    "support_required",
+                    payment.OrderId,
+                    null));
+            }
+
+            if (capturedPayment.Amount != payment.Total ||
+                !string.Equals(capturedPayment.Currency, "INR", StringComparison.OrdinalIgnoreCase))
+            {
+                return Conflict(new { error = "Razorpay payment details do not match this checkout." });
+            }
+
+            if (string.Equals(capturedPayment.Status, "failed", StringComparison.OrdinalIgnoreCase))
+            {
+                payment.Status = "failed";
+                payment.PaymentId = request.RazorpayPaymentId;
+                payment.OrderCreationStatus = "not_started";
+                await _storage.SavePaymentsAsync(payments);
+                return Ok(VerificationResponse(
+                    "Failed",
+                    "Payment failed. Please try again.",
+                    payment.OrderCreationStatus,
+                    payment.OrderId,
+                    null));
+            }
+
+            if (!string.Equals(capturedPayment.Status, "captured", StringComparison.OrdinalIgnoreCase))
+            {
+                return Accepted(VerificationResponse(
+                    "Pending",
+                    "Your payment is being verified. Please wait while we confirm your transaction.",
+                    payment.OrderCreationStatus,
+                    payment.OrderId,
+                    null));
+            }
+
+            var orderWasAlreadyCreated =
+                string.Equals(payment.Status, "paid", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(payment.PaymentId, request.RazorpayPaymentId, StringComparison.Ordinal) &&
+                string.Equals(payment.OrderCreationStatus, "created", StringComparison.OrdinalIgnoreCase);
+            payment.Status = "paid";
+            payment.PaymentId = request.RazorpayPaymentId;
+            payment.OrderId ??= $"SHM-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
+            payment.OrderCreationStatus = orderWasAlreadyCreated ? "created" : "pending";
+            payment.OrderCreationError = null;
+            try
+            {
+                await _storage.SavePaymentsAsync(payments);
+            }
+            catch (IOException exception)
+            {
+                _logger.LogError(exception, "Razorpay payment {PaymentId} was verified, but could not be persisted.", request.RazorpayPaymentId);
+                return Accepted(VerificationResponse(
+                    "Paid",
+                    "Payment Successfully Received! Order placement is being retried. Please do not pay again.",
+                    "pending",
+                    payment.OrderId,
+                    null));
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                _logger.LogError(exception, "Razorpay payment {PaymentId} was verified, but the payment record could not be saved.", request.RazorpayPaymentId);
+                return Accepted(VerificationResponse(
+                    "Paid",
+                    "Payment Successfully Received! Order placement is being retried. Please do not pay again.",
+                    "pending",
+                    payment.OrderId,
+                    null));
             }
 
             var couponAlreadyRedeemed = !string.IsNullOrWhiteSpace(payment.CouponCode) &&
@@ -252,48 +480,35 @@ public class ShmPaymentsController : ControllerBase
                 {
                     await _razorpay.RefundPaymentAsync(request.RazorpayPaymentId, payment.Total, "Coupon already redeemed");
                 }
-                catch (Exception ex)
+                catch (RazorpayGatewayException exception)
                 {
-                    _logger.LogError(ex, "Could not refund a duplicate coupon redemption for order {OrderId}.", payment.GatewayOrderId);
-                    return StatusCode(502, new { error = "This coupon was already redeemed, but the duplicate payment could not be refunded automatically. Contact store support." });
+                    _logger.LogError(exception, "Could not refund a duplicate coupon redemption for order {OrderId}.", payment.GatewayOrderId);
+                    payment.OrderCreationStatus = "support_required";
+                    payment.OrderCreationError = "The coupon was already redeemed; the captured payment needs refund review.";
+                    await _storage.SavePaymentsAsync(payments);
+                    return Accepted(VerificationResponse(
+                        "Paid",
+                        "Payment Successfully Received, but the order needs store support. Please do not pay again.",
+                        payment.OrderCreationStatus,
+                        payment.OrderId,
+                        null));
                 }
 
                 payment.Status = "refunded";
-                payment.PaymentId = request.RazorpayPaymentId;
+                payment.OrderCreationStatus = "refunded";
+                payment.OrderCreationError = "The coupon was already redeemed; a refund was requested.";
                 await _storage.SavePaymentsAsync(payments);
-                return Conflict(new { error = "This coupon was already used for this customer. The duplicate payment has been refunded." });
+                return Ok(VerificationResponse(
+                    "Failed",
+                    "This coupon was already used for this customer. A refund has been requested.",
+                    payment.OrderCreationStatus,
+                    payment.OrderId,
+                    null));
             }
 
-            // Check stock
-            var products = await _storage.GetProductsAsync();
-            var stockAvailable = payment.Items.All(item =>
-            {
-                var product = products.FirstOrDefault(p => p.Id == item.ProductId);
-                return product != null && product.Stock >= item.Quantity;
-            });
-
-            if (!stockAvailable)
-            {
-                // Refund
-                try
-                {
-                    await _razorpay.RefundPaymentAsync(request.RazorpayPaymentId, payment.Total, "Inventory unavailable");
-                }
-                catch
-                {
-                    return StatusCode(502, new { error = "Inventory changed after payment; an automatic refund could not be confirmed. Contact store support." });
-                }
-
-                payment.Status = "refunded";
-                payment.PaymentId = request.RazorpayPaymentId;
-                await _storage.SavePaymentsAsync(payments);
-                return Conflict(new { error = "The order could not be fulfilled because stock changed. A refund has been requested." });
-            }
-
-            // Create order
             var order = new Models.Order
             {
-                Id = $"SHM-{Guid.NewGuid().ToString("N").Substring(0, 12).ToUpper()}",
+                Id = payment.OrderId,
                 Customer = $"{payment.Shipping.FirstName} {payment.Shipping.LastName}".Trim(),
                 Email = payment.Shipping.Email,
                 Address = FormatShippingAddress(payment.Shipping),
@@ -308,6 +523,10 @@ public class ShmPaymentsController : ControllerBase
                 Total = payment.Total,
                 Status = "Processing",
                 PaymentId = request.RazorpayPaymentId,
+                ShiprocketCourierCompanyId = payment.ShippingCourierCompanyId,
+                CourierName = payment.ShippingCourierName,
+                EstimatedDeliveryDays = payment.EstimatedDeliveryDays,
+                EstimatedDeliveryDate = payment.EstimatedDeliveryDate,
                 CreatedAt = DateTime.UtcNow,
                 TrackingHistory = new List<Models.TrackingEvent>
                 {
@@ -321,24 +540,92 @@ public class ShmPaymentsController : ControllerBase
                 }
             };
 
-            // Deduct stock
-            foreach (var item in payment.Items)
+            PaymentOrderCommitResult commit;
+            try
             {
-                var product = products.FirstOrDefault(p => p.Id == item.ProductId);
-                if (product != null) product.Stock -= item.Quantity;
+                commit = await _storage.CommitPaidOrderAsync(
+                    payment.GatewayOrderId,
+                    request.RazorpayPaymentId,
+                    order);
             }
-            await _storage.SaveProductsAsync(products);
+            catch (IOException exception)
+            {
+                _logger.LogError(exception, "Paid order {OrderId} could not be persisted.", order.Id);
+                await MarkOrderCreationFailedAsync(payment.GatewayOrderId, "Order placement could not be saved. Please retry without paying again.", "pending");
+                return Accepted(VerificationResponse(
+                    "Paid",
+                    "Payment Successfully Received! Order placement is being retried. Please do not pay again.",
+                    "pending",
+                    payment.OrderId,
+                    null));
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                _logger.LogError(exception, "Paid order {OrderId} could not be saved.", order.Id);
+                await MarkOrderCreationFailedAsync(payment.GatewayOrderId, "Order placement could not be saved. Please retry without paying again.", "pending");
+                return Accepted(VerificationResponse(
+                    "Paid",
+                    "Payment Successfully Received! Order placement is being retried. Please do not pay again.",
+                    "pending",
+                    payment.OrderId,
+                    null));
+            }
 
-            var orders = await _storage.GetOrdersAsync();
-            orders.Insert(0, order);
-            await _storage.SaveOrdersAsync(orders);
+            if (commit.Status == PaymentOrderCommitStatus.InventoryUnavailable)
+            {
+                try
+                {
+                    await _razorpay.RefundPaymentAsync(request.RazorpayPaymentId, payment.Total, "Inventory unavailable");
+                }
+                catch (RazorpayGatewayException exception)
+                {
+                    _logger.LogError(exception, "Could not refund payment {PaymentId} after inventory changed.", request.RazorpayPaymentId);
+                    await MarkOrderCreationFailedAsync(payment.GatewayOrderId, "Inventory changed; the captured payment needs refund review.", "support_required");
+                    return Accepted(VerificationResponse(
+                        "Paid",
+                        "Payment Successfully Received, but stock changed before the order could be placed. Please do not pay again; contact store support.",
+                        "support_required",
+                        payment.OrderId,
+                        null));
+                }
 
-            payment.Status = "paid";
-            payment.PaymentId = request.RazorpayPaymentId;
-            payment.OrderId = order.Id;
-            await _storage.SavePaymentsAsync(payments);
+                payment.Status = "refunded";
+                payment.OrderCreationStatus = "refunded";
+                payment.OrderCreationError = "Inventory changed after payment; a refund was requested.";
+                await _storage.SavePaymentsAsync(payments);
+                return Ok(VerificationResponse(
+                    "Failed",
+                    "The order could not be placed because stock changed. A refund has been requested.",
+                    payment.OrderCreationStatus,
+                    payment.OrderId,
+                    null));
+            }
 
-            return StatusCode(201, new { order, notificationStatus = new { } });
+            if (commit.Status is PaymentOrderCommitStatus.PaymentNotFound or
+                PaymentOrderCommitStatus.PaymentStateConflict or
+                PaymentOrderCommitStatus.OrderIdConflict)
+            {
+                _logger.LogError(
+                    "Could not finalize paid order {OrderId}: payment commit returned {CommitStatus}.",
+                    order.Id,
+                    commit.Status);
+                await MarkOrderCreationFailedAsync(payment.GatewayOrderId, "The paid checkout could not be matched to its order. Please contact store support.", "support_required");
+                return Accepted(VerificationResponse(
+                    "Paid",
+                    "Payment Successfully Received, but order placement needs store support. Please do not pay again.",
+                    "support_required",
+                    payment.OrderId,
+                    null));
+            }
+
+            var completedOrder = commit.Order ?? order;
+            completedOrder = await StartShiprocketWorkflowAsync(completedOrder, cancellationToken);
+            return Ok(VerificationResponse(
+                "Paid",
+                "Payment Successfully Received!",
+                "created",
+                completedOrder.Id,
+                completedOrder));
         }
         finally
         {
@@ -396,6 +683,130 @@ public class ShmPaymentsController : ControllerBase
             return Conflict(new { error = ex.Message });
         }
     }
+
+    private async Task<Order> StartShiprocketWorkflowAsync(Order order, CancellationToken cancellationToken)
+    {
+        var orders = await _storage.GetOrdersAsync();
+        var persistedOrder = orders.FirstOrDefault(candidate => candidate.Id == order.Id);
+        if (persistedOrder is null)
+        {
+            _logger.LogError("Paid order {OrderId} was not present when starting its Shiprocket workflow.", order.Id);
+            return order;
+        }
+
+        var notificationStatus = persistedOrder.NotificationStatus ?? new NotificationStatus();
+        persistedOrder.NotificationStatus = notificationStatus;
+        try
+        {
+            var settings = await _storage.GetStoreShippingSettingsAsync();
+            var pickupLocation = await _shiprocket.GetPickupLocationAsync(settings.PickupPincode, cancellationToken);
+            if (string.IsNullOrWhiteSpace(persistedOrder.ShiprocketShipmentId))
+            {
+                await _shiprocket.CreateForwardOrderAsync(persistedOrder, settings, pickupLocation, cancellationToken);
+                await _storage.SaveOrdersAsync(orders);
+            }
+            if (string.IsNullOrWhiteSpace(persistedOrder.AwbCode))
+            {
+                await _shiprocket.AssignForwardCourierAsync(persistedOrder, cancellationToken);
+                await _storage.SaveOrdersAsync(orders);
+            }
+            if (!persistedOrder.PickupRequested)
+            {
+                await _shiprocket.RequestForwardPickupAsync(persistedOrder, cancellationToken);
+                await _storage.SaveOrdersAsync(orders);
+            }
+
+            notificationStatus.Shipment = "created";
+            notificationStatus.ShipmentError = null;
+        }
+        catch (ShiprocketServiceException exception)
+        {
+            _logger.LogWarning(exception, "Shiprocket shipment setup failed for paid order {OrderId}.", order.Id);
+            notificationStatus.Shipment = "failed";
+            notificationStatus.ShipmentError = "Shipment setup needs a store retry. Your payment and order are confirmed.";
+        }
+        catch (ShiprocketException exception)
+        {
+            _logger.LogWarning(exception, "Shiprocket shipment setup failed for paid order {OrderId}.", order.Id);
+            notificationStatus.Shipment = "failed";
+            notificationStatus.ShipmentError = "Shipment setup needs a store retry. Your payment and order are confirmed.";
+        }
+        catch (IOException exception)
+        {
+            _logger.LogError(exception, "Could not persist Shiprocket progress for paid order {OrderId}.", order.Id);
+            notificationStatus.Shipment = "failed";
+            notificationStatus.ShipmentError = "Shipment setup needs a store retry. Your payment and order are confirmed.";
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            _logger.LogError(exception, "Could not save Shiprocket progress for paid order {OrderId}.", order.Id);
+            notificationStatus.Shipment = "failed";
+            notificationStatus.ShipmentError = "Shipment setup needs a store retry. Your payment and order are confirmed.";
+        }
+
+        try
+        {
+            await _storage.SaveOrdersAsync(orders);
+        }
+        catch (IOException exception)
+        {
+            _logger.LogError(exception, "Could not persist final Shiprocket status for paid order {OrderId}.", order.Id);
+            notificationStatus.Shipment = "failed";
+            notificationStatus.ShipmentError = "Shipment status could not be saved. The store can retry without another payment.";
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            _logger.LogError(exception, "Could not save final Shiprocket status for paid order {OrderId}.", order.Id);
+            notificationStatus.Shipment = "failed";
+            notificationStatus.ShipmentError = "Shipment status could not be saved. The store can retry without another payment.";
+        }
+
+        return persistedOrder;
+    }
+
+    private async Task MarkOrderCreationFailedAsync(
+        string gatewayOrderId,
+        string error,
+        string status = "failed")
+    {
+        var payments = await _storage.GetPaymentsAsync();
+        var payment = payments.FirstOrDefault(candidate => candidate.GatewayOrderId == gatewayOrderId);
+        if (payment is null)
+        {
+            _logger.LogError("Payment record {GatewayOrderId} disappeared while marking order creation failure.", gatewayOrderId);
+            return;
+        }
+
+        payment.OrderCreationStatus = status;
+        payment.OrderCreationError = error;
+        try
+        {
+            await _storage.SavePaymentsAsync(payments);
+        }
+        catch (IOException exception)
+        {
+            _logger.LogError(exception, "Could not persist the order-creation failure for payment {GatewayOrderId}.", gatewayOrderId);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            _logger.LogError(exception, "Could not save the order-creation failure for payment {GatewayOrderId}.", gatewayOrderId);
+        }
+    }
+
+    private static object VerificationResponse(
+        string paymentStatus,
+        string message,
+        string orderCreationStatus,
+        string? orderId,
+        Order? order) =>
+        new
+        {
+            paymentStatus,
+            message,
+            orderCreationStatus,
+            orderId,
+            order
+        };
 
     private static string FormatShippingAddress(Models.ShippingDetails s)
     {

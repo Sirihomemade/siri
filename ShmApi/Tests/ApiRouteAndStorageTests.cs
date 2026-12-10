@@ -111,6 +111,54 @@ public sealed class ApiRouteAndStorageTests
     }
 
     [Fact]
+    public async Task CheckoutPricingDefaultsToConfiguredAndUsesWorkingShippingSettings()
+    {
+        var tempDirectory = Path.Combine(Path.GetTempPath(), $"shm-checkout-{Guid.NewGuid():N}");
+        var dataFile = Path.Combine(tempDirectory, "data.json");
+        Directory.CreateDirectory(tempDirectory);
+
+        try
+        {
+            await File.WriteAllTextAsync(dataFile, """
+                {
+                  "Products": [],
+                  "CheckoutPricing": {
+                    "Configured": false,
+                    "DeliveryFee": 0,
+                    "FreeShippingThreshold": 999,
+                    "GstRate": 0,
+                    "PricesIncludeGst": false,
+                    "TaxShipping": false
+                  }
+                }
+                """);
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DATA_FILE"] = dataFile,
+                })
+                .Build();
+            var storage = new ShmApi.Services.JsonStorageService(configuration);
+
+            await storage.InitializeAsync();
+            var pricing = await storage.GetCheckoutPricingAsync();
+
+            Assert.True(pricing.Configured);
+            Assert.Equal(0m, pricing.DeliveryFee);
+            Assert.Equal(999m, pricing.FreeShippingThreshold);
+            Assert.Equal(0m, pricing.GstRate);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDirectory))
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void FooterSettingsArePubliclyReadableAndAdminManaged()
     {
         var controller = typeof(ShmStoreController);
@@ -121,6 +169,36 @@ public sealed class ApiRouteAndStorageTests
         Assert.NotEmpty(get.GetCustomAttributes<AllowAnonymousAttribute>());
         Assert.Equal("api/crm/storefront/footer-settings", patch.GetCustomAttributes<HttpPatchAttribute>().Single().Template);
         AssertAdminPolicy(patch);
+    }
+
+    [Fact]
+    public void ShippingSettingsArePubliclyReadableAndAdminManaged()
+    {
+        var controller = typeof(ShmStoreController);
+        var policy = controller.GetMethod(nameof(ShmStoreController.GetShippingPolicy))!;
+        var getSettings = controller.GetMethod(nameof(ShmStoreController.GetShippingSettings))!;
+        var update = controller.GetMethod(nameof(ShmStoreController.UpdateShippingSettings))!;
+
+        Assert.Equal("api/storefront/shipping-policy", policy.GetCustomAttributes<HttpGetAttribute>().Single().Template);
+        Assert.NotEmpty(policy.GetCustomAttributes<AllowAnonymousAttribute>());
+        Assert.Equal("api/crm/shipping-settings", getSettings.GetCustomAttributes<HttpGetAttribute>().Single().Template);
+        AssertAdminPolicy(getSettings);
+        Assert.Equal("api/crm/shipping-settings", update.GetCustomAttributes<HttpPatchAttribute>().Single().Template);
+        AssertAdminPolicy(update);
+    }
+
+    [Fact]
+    public void CustomerReturnRoutesArePublicAndAdministrativeDecisionsRequireAdmin()
+    {
+        var controller = typeof(ShmApi.Controllers.Orders.OrderLifecycleController);
+        var request = controller.GetMethod(nameof(ShmApi.Controllers.Orders.OrderLifecycleController.CreateReturnRequest))!;
+        var review = controller.GetMethod(nameof(ShmApi.Controllers.Orders.OrderLifecycleController.ReviewReturnRequest))!;
+        var refresh = controller.GetMethod(nameof(ShmApi.Controllers.Orders.OrderLifecycleController.RefreshTracking))!;
+
+        Assert.Equal("api/orders/{id}/return-request", request.GetCustomAttributes<HttpPostAttribute>().Single().Template);
+        Assert.NotEmpty(request.GetCustomAttributes<AllowAnonymousAttribute>());
+        AssertAdminPolicy(review);
+        Assert.NotEmpty(refresh.GetCustomAttributes<AllowAnonymousAttribute>());
     }
 
     [Theory]

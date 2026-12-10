@@ -5,23 +5,40 @@ import {
   LogOut, Mail, MapPin, Menu, MessageCircle, Minus, Package, Pencil, PhoneCall, Plus, Search, Send, Settings, Share2, ShieldCheck,
   ShoppingBag, SlidersHorizontal, Sparkles, Star, Truck, UserRound, Users, X, Youtube,
 } from "lucide-react";
-import { getCountries, getCountryCallingCode } from "libphonenumber-js";
+import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from "libphonenumber-js";
+import { allCountries } from "country-region-data";
+import { getDistricts, getStates } from "india-location-kit";
+import "./phone-flags.scss";
 import { apiUrl, request } from "./api-client";
 
 type Product = {
   id: string; name: string; category: string; price: number; price500: number; compareAt: number | null;
   image: string; description: string; stock: number; rating: number; badge: string;
 };
+type ReturnPolicy = { enabled: boolean; returnWindowDays: number };
+type StoreShippingSettings = Omit<ReturnPolicy, "enabled"> & {
+  customerReturnsEnabled: boolean;
+  pickupPincode: string; packageLengthCm: number; packageBreadthCm: number; packageHeightCm: number;
+};
 type Customer = { id: string; name: string; username?: string; email: string; phone?: string; address?: string; createdAt?: string; role?: string };
 type PackSize = "250g" | "500g";
 type OrderItem = { productId: string; name: string; size?: PackSize; price: number; image: string; quantity: number };
 type TrackingEvent = { eventId?: string; status: string; location?: string; description?: string; occurredAt: string };
+type ReturnRequest = {
+  status: string; reason: string; requestedAtUtc: string; resolution?: string; rejectionReason?: string;
+  awbCode?: string; courierName?: string; trackingUrl?: string; trackingHistory?: TrackingEvent[];
+  shiprocketShipmentId?: string; pickupRequested?: boolean;
+  replacementShipment?: { awbCode?: string; courierName?: string; trackingUrl?: string; trackingHistory?: TrackingEvent[] };
+};
 type Order = {
   id: string; customer: string; email: string; address: string; items: OrderItem[];
-  total: number; status: string; createdAt: string; paymentId?: string;
+  total: number; subtotal?: number; deliveryFee?: number; discountAmount?: number; gstAmount?: number;
+  status: string; createdAt: string; paymentId?: string;
   shipping?: CheckoutDetails; shiprocketOrderId?: string; shiprocketShipmentId?: string;
   shiprocketChannelOrderId?: string; shiprocketStatus?: string; pickupRequested?: boolean;
   awbCode?: string; trackingUrl?: string; courierName?: string; trackingHistory?: TrackingEvent[];
+  estimatedDeliveryDays?: string; estimatedDeliveryDate?: string;
+  shiprocketCourierCompanyId?: number; deliveredAtUtc?: string; returnRequest?: ReturnRequest;
   notificationStatus?: NotificationStatus;
 };
 type CheckoutDetails = {
@@ -34,23 +51,58 @@ type CheckoutQuote = {
     productId: string; name: string; image: string; size: PackSize;
     quantity: number; unitPrice: number; lineTotal: number;
   }>;
-  coupons: Array<{
-    code: string; discountType: "Percentage" | "Fixed"; discountValue: number;
-    minimumOrder: number; maximumDiscount: number; expiresAtUtc: string;
-  }>;
   pricing: {
     subtotal: number; deliveryFee: number; discountAmount: number; couponCode: string | null;
     gstRate: number; gstAmount: number; pricesIncludeGst: boolean; total: number;
   };
+  shippingOption: {
+    courierName: string;
+    courierCompanyId: number;
+    amount: number;
+    estimatedDeliveryDays: string | null;
+    estimatedDeliveryDate: string | null;
+  } | null;
 };
 type User = Customer;
 type CartLine = { product: Product; size: PackSize; quantity: number };
-type Page = "shop" | "cart" | "wishlist" | "tracking" | "dashboard" | "products" | "orders" | "customers" | "announcement" | "footer";
-type Modal = "account" | "checkout" | "product" | "add-to-bag" | "contact" | null;
+type Page = "shop" | "cart" | "wishlist" | "tracking" | "dashboard" | "products" | "orders" | "customers" | "announcement" | "footer" | "shipping";
+type Modal = "account" | "checkout" | "payment-confirmation" | "product" | "add-to-bag" | "contact" | null;
 type CartFlight = { image: string; left: number; top: number; width: number; height: number; deltaX: number; deltaY: number };
 type CartFlightStyle = CSSProperties & { "--fly-x": string; "--fly-y": string };
+
+function formatCheckoutDeliveryEstimate(option: CheckoutQuote["shippingOption"]): string {
+  if (!option) return "To be confirmed";
+  if (option.estimatedDeliveryDate) {
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(option.estimatedDeliveryDate));
+  }
+  if (!option.estimatedDeliveryDays) return "To be confirmed";
+  return /day/i.test(option.estimatedDeliveryDays)
+    ? option.estimatedDeliveryDays
+    : `${option.estimatedDeliveryDays} days`;
+}
+
 type NotificationStatus = { shipment: "created" | "not_configured" | "failed"; emails: { customer: string; admin: string } };
 type RazorpayPaymentResponse = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
+type PaymentVerificationResult = {
+  paymentStatus: "Paid" | "Pending" | "Failed";
+  message: string;
+  orderCreationStatus: string;
+  orderId?: string | null;
+  order?: Order | null;
+};
+type PaymentVerificationProof = {
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+};
+type PendingPaymentVerification = {
+  proof: PaymentVerificationProof;
+  result: PaymentVerificationResult;
+};
 type PaymentOverview = {
   counts: { paid: number; failed: number; pending: number; refunded: number };
   recent: Array<{ receipt: string; orderId?: string; status: string; total: number; createdAt: string; failureAttempts: number }>;
@@ -105,10 +157,18 @@ const PHONE_COUNTRIES = getCountries().map((countryCode) => ({
   countryCode,
   name: countryNames.of(countryCode) || countryCode,
   callingCode: `+${getCountryCallingCode(countryCode)}`,
-  flag: Array.from(countryCode.toUpperCase(), (letter) =>
-    String.fromCodePoint(0x1f1e6 + letter.charCodeAt(0) - 65),
-  ).join(""),
 })).sort((first, second) => first.name.localeCompare(second.name, "en"));
+type PhoneCountry = (typeof PHONE_COUNTRIES)[number];
+const INDIA_STATES = getStates().slice().sort((first, second) => first.name.localeCompare(second.name, "en"));
+function getPhoneValidationError(phone: string, countryCode: PhoneCountry["countryCode"]) {
+  if (!phone.trim()) return "Enter your phone number.";
+  const parsedPhone = parsePhoneNumberFromString(phone, countryCode);
+  const isInternational = /^\s*(?:\+|00)/.test(phone);
+  const enteredDigits = phone.replace(/\D/g, "");
+  const hasExpectedLength = isInternational || enteredDigits.length === parsedPhone?.nationalNumber.length;
+  const country = PHONE_COUNTRIES.find((item) => item.countryCode === countryCode) || PHONE_COUNTRIES[0];
+  return parsedPhone?.isValid() && hasExpectedLength ? "" : `Enter a valid phone number for ${country.name}.`;
+}
 const PUBLIC_SUPPORT_EMAIL = String(import.meta.env.VITE_PUBLIC_SUPPORT_EMAIL || "").trim();
 const PUBLIC_WHATSAPP_NUMBER = String(import.meta.env.VITE_PUBLIC_WHATSAPP_NUMBER || "").replace(/\D/g, "");
 
@@ -174,6 +234,7 @@ function resolveAppRoute(pathname: string): AppRoute {
   if (path === "/crm/customers") return { page: "customers" };
   if (path === "/crm/announcement") return { page: "announcement" };
   if (path === "/crm/footer") return { page: "footer" };
+  if (path === "/crm/shipping") return { page: "shipping" };
   return { page: "shop", section: "home" };
 }
 
@@ -188,10 +249,19 @@ function BrandLogo({ variant = "dark", className = "" }: { variant?: "dark" | "l
   </span>;
 }
 
-function PhoneCountryCodePicker() {
-  const [selectedCountry, setSelectedCountry] = useState(() =>
+function PhoneCountryCodePicker({
+  countryCode,
+  onCountryChange,
+  callingCodeFieldName = "countryCode",
+}: {
+  countryCode?: PhoneCountry["countryCode"];
+  onCountryChange?: (countryCode: PhoneCountry["countryCode"]) => void;
+  callingCodeFieldName?: string;
+} = {}) {
+  const [localSelectedCountry, setLocalSelectedCountry] = useState(() =>
     PHONE_COUNTRIES.find((country) => country.countryCode === "IN") || PHONE_COUNTRIES[0],
   );
+  const selectedCountry = PHONE_COUNTRIES.find((country) => country.countryCode === countryCode) || localSelectedCountry;
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -227,7 +297,7 @@ function PhoneCountryCodePicker() {
   }, [open]);
 
   return <div className="phone-country-picker" ref={pickerRef}>
-    <input type="hidden" name="countryCode" value={selectedCountry.callingCode} />
+    <input type="hidden" name={callingCodeFieldName} value={selectedCountry.callingCode} />
     <button
       ref={triggerRef}
       type="button"
@@ -238,7 +308,7 @@ function PhoneCountryCodePicker() {
       aria-controls="phone-country-options"
       onClick={() => setOpen((current) => !current)}
     >
-      <span className="phone-country-selected"><span aria-hidden="true">{selectedCountry.flag}</span>{selectedCountry.callingCode}</span>
+      <span className="phone-country-selected"><span className={`phone-country-flag fi fi-${selectedCountry.countryCode.toLowerCase()}`} aria-hidden="true" />{selectedCountry.callingCode}</span>
       <ChevronDown size={14} aria-hidden="true" />
     </button>
     {open && <div className="phone-country-menu">
@@ -259,13 +329,14 @@ function PhoneCountryCodePicker() {
           aria-selected={country.countryCode === selectedCountry.countryCode}
           className="phone-country-option"
           onClick={() => {
-            setSelectedCountry(country);
+            if (onCountryChange) onCountryChange(country.countryCode);
+            else setLocalSelectedCountry(country);
             setOpen(false);
             setSearch("");
             triggerRef.current?.focus();
           }}
         >
-          <span className="phone-country-flag" aria-hidden="true">{country.flag}</span>
+          <span className={`phone-country-flag fi fi-${country.countryCode.toLowerCase()}`} aria-hidden="true" />
           <span className="phone-country-name">{country.name}</span>
           <span className="phone-country-dial-code">{country.callingCode}</span>
         </button>)}
@@ -298,6 +369,10 @@ function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname === "/" ? "/home" : window.location.pathname);
   const route = useMemo(() => resolveAppRoute(pathname), [pathname]);
   const page = route.page;
+  const previousRoutePathRef = useRef(pathname);
+  const isReloadNavigationRef = useRef(
+    (window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload",
+  );
   const returnPathRef = useRef(
     route.productSlug ? "/products" : page !== "shop" && page !== "cart" && page !== "wishlist" && page !== "tracking" ? "/crm" : "/home",
   );
@@ -325,6 +400,15 @@ function App() {
     newsletterEmail: "",
     socialLinks: [],
   });
+  const [returnPolicy, setReturnPolicy] = useState<ReturnPolicy>({ enabled: false, returnWindowDays: 7 });
+  const [shippingSettings, setShippingSettings] = useState<StoreShippingSettings>({
+    customerReturnsEnabled: false,
+    returnWindowDays: 7,
+    pickupPincode: "560015",
+    packageLengthCm: 0,
+    packageBreadthCm: 0,
+    packageHeightCm: 0,
+  });
   const [user, setUser] = useState<User | null>(null);
   const [favorites, setFavorites] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("northstar-favorites") || "[]") as string[]; }
@@ -333,6 +417,8 @@ function App() {
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutShipping, setCheckoutShipping] = useState<CheckoutDetails | null>(null);
   const [checkoutQuote, setCheckoutQuote] = useState<CheckoutQuote | null>(null);
+  const [pendingPaymentVerification, setPendingPaymentVerification] = useState<PendingPaymentVerification | null>(null);
+  const [confirmationOrder, setConfirmationOrder] = useState<Order | null>(null);
   const [cart, setCart] = useState<CartLine[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("northstar-cart") || "[]") as Array<CartLine & { size?: PackSize }>;
@@ -362,6 +448,10 @@ function App() {
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [shippingPendingId, setShippingPendingId] = useState<string | null>(null);
   const [trackingPendingId, setTrackingPendingId] = useState<string | null>(null);
+  const [returnPendingId, setReturnPendingId] = useState<string | null>(null);
+  const [returnTrackingPendingId, setReturnTrackingPendingId] = useState<string | null>(null);
+  const [returnReviewPendingId, setReturnReviewPendingId] = useState<string | null>(null);
+  const [exchangeTrackingPendingId, setExchangeTrackingPendingId] = useState<string | null>(null);
   const [searchAnalyticsLoading, setSearchAnalyticsLoading] = useState(false);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
 
@@ -372,21 +462,26 @@ function App() {
     }));
     const nextAnnouncement = await request<AnnouncementConfig>("/storefront/announcement");
     const nextFooterSettings = await request<StorefrontFooterSettings>("/storefront/footer-settings");
+    const nextReturnPolicy = await request<ReturnPolicy>("/storefront/shipping-policy");
+    let nextShippingSettings: StoreShippingSettings | null = null;
     let nextOrders: Order[] = [];
     let nextCustomers: Customer[] = [];
     let nextPaymentOverview: PaymentOverview | null = null;
     let nextProductSearchAnalytics: ProductSearchAnalytics | null = null;
     if (viewer?.role === "admin") {
-      [nextOrders, nextCustomers, nextPaymentOverview, nextProductSearchAnalytics] = await Promise.all([
+      [nextOrders, nextCustomers, nextPaymentOverview, nextProductSearchAnalytics, nextShippingSettings] = await Promise.all([
         request<Order[]>("/orders/all"),
         request<Customer[]>("/customers"),
         request<PaymentOverview>("/crm/payment-overview"),
         request<ProductSearchAnalytics>("/crm/search-analytics"),
+        request<StoreShippingSettings>("/crm/shipping-settings"),
       ]);
     }
     setProducts(nextProducts);
     setAnnouncement(nextAnnouncement);
     setFooterSettings(nextFooterSettings);
+    setReturnPolicy(nextReturnPolicy);
+    if (nextShippingSettings) setShippingSettings(nextShippingSettings);
     setOrders(nextOrders);
     setCustomers(nextCustomers);
     setPaymentOverview(nextPaymentOverview);
@@ -410,6 +505,16 @@ function App() {
     });
     setFooterSettings(saved);
     notify("Footer settings updated");
+  };
+
+  const saveShippingSettings = async (nextSettings: StoreShippingSettings) => {
+    const saved = await request<StoreShippingSettings>("/crm/shipping-settings", {
+      method: "PATCH",
+      body: JSON.stringify(nextSettings),
+    });
+    setShippingSettings(saved);
+    setReturnPolicy({ enabled: saved.customerReturnsEnabled, returnWindowDays: saved.returnWindowDays });
+    notify("Shipping and return settings updated");
   };
 
   const refreshProductSearchAnalytics = async () => {
@@ -617,22 +722,33 @@ function App() {
     setMobileNavOpen(false);
     if (route.productSlug) {
       setCategory("All");
-      if (!catalogLoaded) return;
-      const product = products.find((item) => slugify(item.name) === route.productSlug);
-      if (!product) {
-        setToast("That product could not be found.");
-        navigateTo("/products", true);
-        return;
-      }
-      setSelectedProduct(product);
-      setSelectedSize("250g");
-      setSelectedQuantity(1);
-      setModal("add-to-bag");
-    } else {
-      setCategory(route.category || "All");
-      setSelectedProduct(null);
-      setModal(route.modal || null);
+      return;
     }
+
+    setCategory(route.category || "All");
+    setSelectedProduct(null);
+    setModal(route.modal || null);
+  }, [pathname, route.productSlug, route.category, route.modal]);
+
+  useEffect(() => {
+    if (!route.productSlug || !catalogLoaded) return;
+    const product = products.find((item) => slugify(item.name) === route.productSlug);
+    if (!product) {
+      setToast("That product could not be found.");
+      navigateTo("/products", true);
+      return;
+    }
+    setSelectedProduct(product);
+    setSelectedSize("250g");
+    setSelectedQuantity(1);
+    setModal("add-to-bag");
+  }, [route.productSlug, catalogLoaded, products]);
+
+  useEffect(() => {
+    const pathChanged = pathname !== previousRoutePathRef.current;
+    if (pathChanged) previousRoutePathRef.current = pathname;
+    if (!pathChanged && isReloadNavigationRef.current) return;
+
     if (route.section) {
       const section = route.section;
       const timer = window.setTimeout(() => {
@@ -640,8 +756,9 @@ function App() {
       }, 0);
       return () => window.clearTimeout(timer);
     }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [pathname, route.productSlug, route.category, route.modal, route.section, catalogLoaded, products]);
+
+    if (pathChanged) window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  }, [pathname, route.section]);
 
   const openProductOptions = (product: Product, source: HTMLElement) => {
     const imageButton = source.closest(".product-card")?.querySelector(".product-image");
@@ -764,7 +881,7 @@ function App() {
   const createShipment = async (order: Order) => {
     setShippingPendingId(order.id);
     try {
-      const shipment = await request<Pick<Order, "shiprocketOrderId" | "shiprocketShipmentId" | "shiprocketChannelOrderId" | "awbCode" | "trackingUrl" | "courierName" | "pickupRequested" | "trackingHistory">>(
+      const shipment = await request<Pick<Order, "shiprocketOrderId" | "shiprocketShipmentId" | "shiprocketChannelOrderId" | "shiprocketCourierCompanyId" | "shiprocketStatus" | "awbCode" | "trackingUrl" | "courierName" | "pickupRequested" | "trackingHistory">>(
         `/orders/${order.id}/shiprocket`,
         { method: "POST" },
       );
@@ -785,7 +902,13 @@ function App() {
       const found = await request<Order[]>(`/orders?email=${encodeURIComponent(email)}&id=${encodeURIComponent(identifier)}`);
       setOrderResults(found);
       if (!found.length) notify("No orders found for that email yet.");
-      else if (identifier && found.length === 1 && found[0].awbCode) await refreshTracking(found[0]);
+      else if (identifier && found.length === 1) {
+        const order = found[0];
+        if (order.awbCode?.toLowerCase() === identifier.toLowerCase()) await refreshTracking(order);
+        else if (order.returnRequest?.awbCode?.toLowerCase() === identifier.toLowerCase()) await refreshReturnTracking(order);
+        else if (order.returnRequest?.replacementShipment?.awbCode?.toLowerCase() === identifier.toLowerCase()) await refreshExchangeTracking(order);
+        else if (order.awbCode) await refreshTracking(order);
+      }
     } catch (error) { notify((error as Error).message); }
   };
 
@@ -806,6 +929,150 @@ function App() {
     }
   };
 
+  const refreshAdminTracking = async (order: Order) => {
+    setTrackingPendingId(order.id);
+    try {
+      const updated = await request<Order>(
+        `/orders/${encodeURIComponent(order.id)}/tracking/refresh?email=${encodeURIComponent(order.email)}`,
+        { method: "POST" },
+      );
+      setOrders((current) => current.map((item) => item.id === order.id ? updated : item));
+      notify(`Carrier tracking refreshed for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setTrackingPendingId(null);
+    }
+  };
+
+  const createReturnRequest = async (order: Order, reason: string) => {
+    setReturnPendingId(order.id);
+    try {
+      const created = await request<ReturnRequest>(
+        `/orders/${encodeURIComponent(order.id)}/return-request?email=${encodeURIComponent(user?.email || orderSearch.trim())}`,
+        { method: "POST", body: JSON.stringify({ reason }) },
+      );
+      setOrderResults((current) => current?.map((item) => item.id === order.id ? { ...item, returnRequest: created } : item) || null);
+      notify(`Return request submitted for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setReturnPendingId(null);
+    }
+  };
+
+  const refreshReturnTracking = async (order: Order) => {
+    setReturnTrackingPendingId(order.id);
+    try {
+      const updated = await request<ReturnRequest>(
+        `/orders/${encodeURIComponent(order.id)}/return-tracking/refresh?email=${encodeURIComponent(user?.email || orderSearch.trim())}`,
+        { method: "POST" },
+      );
+      setOrderResults((current) => current?.map((item) => item.id === order.id ? { ...item, returnRequest: updated } : item) || null);
+      notify(`Return tracking refreshed for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setReturnTrackingPendingId(null);
+    }
+  };
+
+  const refreshAdminReturnTracking = async (order: Order) => {
+    setReturnTrackingPendingId(order.id);
+    try {
+      const updated = await request<ReturnRequest>(
+        `/orders/${encodeURIComponent(order.id)}/return-tracking/refresh?email=${encodeURIComponent(order.email)}`,
+        { method: "POST" },
+      );
+      setOrders((current) => current.map((item) => item.id === order.id ? { ...item, returnRequest: updated } : item));
+      notify(`Return tracking refreshed for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setReturnTrackingPendingId(null);
+    }
+  };
+
+  const refreshAdminExchangeTracking = async (order: Order) => {
+    setExchangeTrackingPendingId(order.id);
+    try {
+      const updated = await request<ReturnRequest>(
+        `/orders/${encodeURIComponent(order.id)}/exchange-tracking/refresh?email=${encodeURIComponent(order.email)}`,
+        { method: "POST" },
+      );
+      setOrders((current) => current.map((item) => item.id === order.id ? { ...item, returnRequest: updated } : item));
+      notify(`Replacement tracking refreshed for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setExchangeTrackingPendingId(null);
+    }
+  };
+
+  const reviewReturn = async (
+    order: Order,
+    decision: "approve" | "reject",
+    resolution?: "Refund" | "Exchange",
+    rejectionReason?: string,
+  ) => {
+    setReturnReviewPendingId(order.id);
+    try {
+      const updated = await request<Order>(`/orders/${encodeURIComponent(order.id)}/return-request`, {
+        method: "PATCH",
+        body: JSON.stringify({ decision, resolution, rejectionReason }),
+      });
+      setOrders((current) => current.map((item) => item.id === order.id ? updated : item));
+      notify(decision === "approve" ? `${resolution} approved for ${order.id}.` : `Return request rejected for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setReturnReviewPendingId(null);
+    }
+  };
+
+  const issueReturnRefund = async (order: Order) => {
+    if (!window.confirm(`Issue a full refund for order ${order.id}?`)) return;
+    setReturnReviewPendingId(order.id);
+    try {
+      const updated = await request<Order>(`/orders/${encodeURIComponent(order.id)}/return-request/refund`, { method: "POST" });
+      setOrders((current) => current.map((item) => item.id === order.id ? updated : item));
+      notify(`Refund submitted for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setReturnReviewPendingId(null);
+    }
+  };
+
+  const createExchangeShipment = async (order: Order) => {
+    setReturnReviewPendingId(order.id);
+    try {
+      const updated = await request<Order>(`/orders/${encodeURIComponent(order.id)}/return-request/exchange-shipment`, { method: "POST" });
+      setOrders((current) => current.map((item) => item.id === order.id ? updated : item));
+      notify(`Replacement shipment created for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setReturnReviewPendingId(null);
+    }
+  };
+
+  const refreshExchangeTracking = async (order: Order) => {
+    setExchangeTrackingPendingId(order.id);
+    try {
+      const updated = await request<ReturnRequest>(
+        `/orders/${encodeURIComponent(order.id)}/exchange-tracking/refresh?email=${encodeURIComponent(user?.email || orderSearch.trim())}`,
+        { method: "POST" },
+      );
+      setOrderResults((current) => current?.map((item) => item.id === order.id ? { ...item, returnRequest: updated } : item) || null);
+      notify(`Replacement tracking refreshed for ${order.id}.`);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setExchangeTrackingPendingId(null);
+    }
+  };
+
   const getCheckoutQuote = (shipping: CheckoutDetails, couponCode = "") => request<CheckoutQuote>("/checkout/quote", {
     method: "POST",
     body: JSON.stringify({
@@ -819,17 +1086,25 @@ function App() {
     event.preventDefault();
     if (!cart.length || checkoutBusy) return;
     const form = new FormData(event.currentTarget);
+    const countryCode = String(form.get("countryCode") || "IN") as PhoneCountry["countryCode"];
+    const selectedCountry = PHONE_COUNTRIES.find((country) => country.countryCode === countryCode) || PHONE_COUNTRIES[0];
+    const rawPhone = String(form.get("phone") || "").trim();
+    const parsedPhone = parsePhoneNumberFromString(rawPhone, countryCode);
+    const phone = parsedPhone?.number ||
+      (rawPhone.startsWith("+")
+        ? rawPhone.replace(/[^\d+]/g, "")
+        : `${String(form.get("callingCode") || selectedCountry.callingCode)}${rawPhone.replace(/\D/g, "").replace(/^0+/, "")}`);
     const shipping: CheckoutDetails = {
       firstName: String(form.get("firstName") || "").trim(),
       lastName: String(form.get("lastName") || "").trim(),
       email: String(form.get("email") || "").trim(),
-      phone: String(form.get("phone") || "").trim(),
+      phone,
       address1: String(form.get("address1") || "").trim(),
       address2: String(form.get("address2") || "").trim(),
       landmark: String(form.get("landmark") || "").trim(),
       city: String(form.get("city") || "").trim(),
       state: String(form.get("state") || "").trim(),
-      country: String(form.get("country") || "").trim(),
+      country: selectedCountry.name,
       pincode: String(form.get("pincode") || "").trim(),
     };
     setCheckoutBusy(true);
@@ -856,25 +1131,92 @@ function App() {
     }
   };
 
+  const finishPaidCheckout = (order: Order) => {
+    setPendingPaymentVerification(null);
+    setConfirmationOrder(order);
+    setCart([]);
+    setModal("payment-confirmation");
+    setCheckoutShipping(null);
+    setCheckoutQuote(null);
+    setOrders((current) => [order, ...current.filter((item) => item.id !== order.id)]);
+    setOrderSearch(order.email);
+    setOrderResults([order]);
+  };
+
+  const closePaymentConfirmation = () => {
+    setModal(null);
+    setConfirmationOrder(null);
+    navigateTo("/track-order");
+    if (user?.role === "admin") refresh(user).catch((error: Error) => setToast(error.message));
+  };
+
+  const retryPaymentVerification = async () => {
+    if (!pendingPaymentVerification || checkoutBusy) return;
+    const pending = pendingPaymentVerification;
+    setCheckoutBusy(true);
+    try {
+      const result = await request<PaymentVerificationResult>("/payments/razorpay/verify", {
+        method: "POST",
+        body: JSON.stringify(pending.proof),
+      });
+      if (result.paymentStatus === "Failed" && result.orderCreationStatus === "not_started") {
+        setPendingPaymentVerification(null);
+        notify(result.message);
+      } else if (result.paymentStatus === "Failed") {
+        setPendingPaymentVerification({ proof: pending.proof, result });
+      } else if (result.paymentStatus === "Paid" && result.order) {
+        finishPaidCheckout(result.order);
+      } else {
+        setPendingPaymentVerification({ proof: pending.proof, result });
+      }
+    } catch (error) {
+      setPendingPaymentVerification({
+        ...pending,
+        result: {
+          ...pending.result,
+          message: "We could not confirm your payment yet. Please check again; do not pay a second time.",
+        },
+      });
+      notify((error as Error).message);
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
   const payCheckout = async () => {
     if (!checkoutShipping || !checkoutQuote || checkoutBusy) return;
+    if (!checkoutQuote.shippingOption) {
+      notify("Confirm a serviceable delivery address before payment.");
+      return;
+    }
     const shipping = checkoutShipping;
+    const shippingOption = checkoutQuote.shippingOption;
     const couponCode = checkoutQuote.pricing.couponCode;
     setCheckoutBusy(true);
     try {
       const checkoutOrder = await request<{
         keyId: string; razorpayOrderId: string; amount: number; currency: string; name: string; description: string;
+        pricing: CheckoutQuote["pricing"];
+        shippingOption: CheckoutQuote["shippingOption"];
       }>("/payments/razorpay/orders", {
         method: "POST",
         body: JSON.stringify({
           shipping,
           items: cart.map((line) => ({ productId: line.product.id, size: line.size, quantity: line.quantity })),
+          expectedShippingCourierCompanyId: shippingOption.courierCompanyId,
+          expectedShippingAmount: shippingOption.amount,
+          expectedDeliveryFee: checkoutQuote.pricing.deliveryFee,
           ...(couponCode ? { couponCode } : {}),
         }),
       });
+      setCheckoutQuote((current) => current ? {
+        ...current,
+        pricing: checkoutOrder.pricing,
+        shippingOption: checkoutOrder.shippingOption,
+      } : current);
       await loadRazorpay();
       if (!window.Razorpay) throw new Error("Razorpay checkout is unavailable. Please try again.");
-      const order = await new Promise<Order>((resolve, reject) => {
+      const verificationAttempt = await new Promise<PendingPaymentVerification>((resolve, reject) => {
         let finished = false;
         const fail = (error: Error) => {
           if (finished) return;
@@ -895,21 +1237,32 @@ function App() {
           },
           theme: { color: "#354b39" },
           handler: async (payment) => {
+            const proof = {
+              razorpayOrderId: payment.razorpay_order_id,
+              razorpayPaymentId: payment.razorpay_payment_id,
+              razorpaySignature: payment.razorpay_signature,
+            };
             try {
-              const verifiedOrder = await request<Order>("/payments/razorpay/verify", {
+              const result = await request<PaymentVerificationResult>("/payments/razorpay/verify", {
                 method: "POST",
-                body: JSON.stringify({
-                  razorpayOrderId: payment.razorpay_order_id,
-                  razorpayPaymentId: payment.razorpay_payment_id,
-                  razorpaySignature: payment.razorpay_signature,
-                }),
+                body: JSON.stringify(proof),
               });
               if (!finished) {
                 finished = true;
-                resolve(verifiedOrder);
+                resolve({ proof, result });
               }
             } catch (error) {
-              fail(error as Error);
+              if (!finished) {
+                finished = true;
+                resolve({
+                  proof,
+                  result: {
+                    paymentStatus: "Pending",
+                    message: "We could not confirm your payment yet. Please check again; do not pay a second time.",
+                    orderCreationStatus: "pending",
+                  },
+                });
+              }
             }
           },
           modal: { ondismiss: () => fail(new Error("Checkout was closed before payment completed.")) },
@@ -926,26 +1279,20 @@ function App() {
             }).then(() => user?.role === "admin" ? refresh(user) : undefined)
               .catch((error: Error) => setToast(`Payment failed, but its CRM status could not be recorded: ${error.message}`));
           }
-          fail(new Error(payment.error?.description || "Payment could not be completed. Please try again."));
+          notify(payment.error?.description || "This payment attempt failed. You may try again or close checkout.");
         });
         razorpay.open();
       });
-      setCart([]);
-      setModal(null);
-      setCheckoutShipping(null);
-      setCheckoutQuote(null);
-      setOrders((current) => [order, ...current]);
-      setOrderSearch(order.email);
-      setOrderResults([order]);
-      if (user?.role === "admin") refresh(user).catch((error: Error) => setToast(error.message));
-      navigateTo("/track-order");
-      const notification = order.notificationStatus;
-      if (notification?.shipment !== "created") {
-        notify(`Order confirmed — ${order.id}. Shipment creation needs attention.`);
-      } else if (notification.emails.customer !== "sent") {
-        notify(`Order confirmed — ${order.id}. Email delivery needs configuration.`);
+      if (verificationAttempt.result.paymentStatus === "Failed" &&
+        verificationAttempt.result.orderCreationStatus === "not_started") {
+        setPendingPaymentVerification(null);
+        notify(verificationAttempt.result.message);
+      } else if (verificationAttempt.result.paymentStatus === "Failed") {
+        setPendingPaymentVerification(verificationAttempt);
+      } else if (verificationAttempt.result.paymentStatus === "Paid" && verificationAttempt.result.order) {
+        finishPaidCheckout(verificationAttempt.result.order);
       } else {
-        notify(`Order confirmed — ${order.id}. Tracking details emailed.`);
+        setPendingPaymentVerification(verificationAttempt);
       }
     } catch (error) { notify((error as Error).message); }
     finally { setCheckoutBusy(false); }
@@ -996,7 +1343,15 @@ function App() {
       firstName: String(form.get("firstName") || ""),
       lastName: String(form.get("lastName") || ""),
       email: String(form.get("email") || ""),
-      phone: `${String(form.get("countryCode") || "+91")}${String(form.get("phone") || "").replace(/\D/g, "").replace(/^0+/, "")}`,
+      phone: (() => {
+        const rawPhone = String(form.get("phone") || "").trim();
+        const phoneCountryCode = String(form.get("phoneRegion") || "IN") as PhoneCountry["countryCode"];
+        const parsedPhone = parsePhoneNumberFromString(rawPhone, phoneCountryCode);
+        return parsedPhone?.number ||
+          (rawPhone.startsWith("+")
+            ? rawPhone.replace(/[^\d+]/g, "")
+            : `${String(form.get("countryCode") || "+91")}${rawPhone.replace(/\D/g, "").replace(/^0+/, "")}`);
+      })(),
       password,
       confirmPassword,
     } : username ? {
@@ -1115,14 +1470,25 @@ function App() {
           onSubscribe={submitNewsletterRequest}
         />
       ) : page === "tracking" ? null : (
-        <AdminPanel page={page} user={user} products={products} orders={orders} customers={customers} paymentOverview={paymentOverview} productSearchAnalytics={productSearchAnalytics} searchAnalyticsLoading={searchAnalyticsLoading} announcement={announcement} footerSettings={footerSettings} onSaveAnnouncement={saveAnnouncement} onSaveFooterSettings={saveFooterSettings} onRefreshSearchAnalytics={refreshProductSearchAnalytics} onAccount={openAccount} onNavigate={openAdmin} onNewProduct={() => { setEditingProduct(null); setModal("product"); }} onEditProduct={(product) => { setEditingProduct(product); setModal("product"); }} onDeleteProduct={deleteProduct} onUpdateOrder={updateOrder} onShiprocket={createShipment} shippingPendingId={shippingPendingId} />
+        <AdminPanel page={page} user={user} products={products} orders={orders} customers={customers} paymentOverview={paymentOverview} productSearchAnalytics={productSearchAnalytics} searchAnalyticsLoading={searchAnalyticsLoading} announcement={announcement} footerSettings={footerSettings} shippingSettings={shippingSettings} onSaveAnnouncement={saveAnnouncement} onSaveFooterSettings={saveFooterSettings} onSaveShippingSettings={saveShippingSettings} onReviewReturn={reviewReturn} onIssueReturnRefund={issueReturnRefund} onCreateExchangeShipment={createExchangeShipment} onRefreshOrderTracking={refreshAdminTracking} onRefreshReturnTracking={refreshAdminReturnTracking} onRefreshExchangeTracking={refreshAdminExchangeTracking} trackingPendingId={trackingPendingId} returnTrackingPendingId={returnTrackingPendingId} exchangeTrackingPendingId={exchangeTrackingPendingId} returnReviewPendingId={returnReviewPendingId} onRefreshSearchAnalytics={refreshProductSearchAnalytics} onAccount={openAccount} onNavigate={openAdmin} onNewProduct={() => { setEditingProduct(null); setModal("product"); }} onEditProduct={(product) => { setEditingProduct(product); setModal("product"); }} onDeleteProduct={deleteProduct} onUpdateOrder={updateOrder} onShiprocket={createShipment} shippingPendingId={shippingPendingId} />
       )}
-      {modal === "checkout" && <ModalShell className="checkout-modal" title="A good choice." onClose={() => {
+      {modal === "checkout" && <ModalShell
+        className={pendingPaymentVerification ? "payment-status-modal" : "checkout-modal"}
+        title={pendingPaymentVerification ? "Payment update." : "A good choice."}
+        onClose={() => {
         if (checkoutBusy) return;
-        setCheckoutShipping(null);
-        setCheckoutQuote(null);
+        if (!pendingPaymentVerification) {
+          setCheckoutShipping(null);
+          setCheckoutQuote(null);
+        }
         closeRouteModal();
-      }}><CheckoutForm
+      }}>{pendingPaymentVerification
+        ? <PaymentVerificationPanel
+          pending={pendingPaymentVerification}
+          busy={checkoutBusy}
+          onCheckAgain={retryPaymentVerification}
+        />
+        : <CheckoutForm
         user={user}
         shipping={checkoutShipping}
         review={checkoutQuote}
@@ -1131,7 +1497,14 @@ function App() {
         onApplyCoupon={applyCheckoutCoupon}
         onBack={() => setCheckoutQuote(null)}
         onPay={payCheckout}
-      /></ModalShell>}
+      />}</ModalShell>}
+      {modal === "payment-confirmation" && confirmationOrder && <ModalShell
+        className="payment-confirmation-modal"
+        title="Order placed successfully."
+        onClose={closePaymentConfirmation}
+      >
+        <PaymentConfirmation order={confirmationOrder} onTrack={closePaymentConfirmation} />
+      </ModalShell>}
       {modal === "contact" && <ModalShell title="We’re here to help." onClose={() => setModal(null)}><ContactDetails /></ModalShell>}
       {modal === "account" && <ModalShell className="account-modal" title={user ? `Hello, ${user.name.split(" ")[0]}.` : page !== "shop" && page !== "tracking" ? "CRM sign in." : "Come on in."} onClose={closeRouteModal}><AccountForm user={user} onSubmit={accountSubmit} onUpdateUsername={updateAdminUsername} onLogout={logout} notify={notify} defaultMode={page === "shop" ? "signup" : "login"} crmMode={page !== "shop" && page !== "tracking"} /></ModalShell>}
       {modal === "product" && <ModalShell title={editingProduct ? "Make it yours." : "A new good thing."} onClose={() => { setModal(null); setEditingProduct(null); }} wide><ProductForm product={editingProduct} onSubmit={saveProduct} onCancel={() => { setModal(null); setEditingProduct(null); }} /></ModalShell>}
@@ -1139,7 +1512,7 @@ function App() {
       {cartFlight && <div className="bag-flight" aria-hidden="true" onAnimationEnd={() => setCartFlight(null)} style={{ left: cartFlight.left, top: cartFlight.top, width: cartFlight.width, height: cartFlight.height, "--fly-x": `${cartFlight.deltaX}px`, "--fly-y": `${cartFlight.deltaY}px` } as CartFlightStyle}><img src={cartFlight.image} alt="" /></div>}
       {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}</div>}
       {page === "shop" && !footerVisible && <button className="floating-track" onClick={() => openTracking()}><Package size={16} /> Track an order</button>}
-      {page === "tracking" && <div className="tracking-content"><button className="back-store" onClick={() => openAdmin("shop")}><ChevronLeft size={15} /> Back to the store</button><div className="tracking-card"><span className="eyebrow"><span className="eyebrow-line" /> GOOD THINGS ARE ON THEIR WAY</span><h2>Track your <em>order.</em></h2><p>Sign in to see your orders, or use your confirmation email and order number or AWB to look up a guest order.</p><form className="tracking-form" onSubmit={trackOrders}><input required type="email" placeholder="you@example.com" value={user?.email || orderSearch} onChange={(event) => setOrderSearch(event.target.value)} disabled={Boolean(user)} /><input required={!user} placeholder="Order number or tracking/AWB ID" value={orderIdSearch} onChange={(event) => setOrderIdSearch(event.target.value)} /><button className="button button-dark">Find my order <ArrowRight size={15} /></button></form>{orderResults && <OrderList orders={orderResults} compact onRefreshTracking={refreshTracking} trackingPendingId={trackingPendingId} />}</div></div>}
+      {page === "tracking" && <div className="tracking-content"><button className="back-store" onClick={() => openAdmin("shop")}><ChevronLeft size={15} /> Back to the store</button><div className="tracking-card"><span className="eyebrow"><span className="eyebrow-line" /> GOOD THINGS ARE ON THEIR WAY</span><h2>Track your <em>order.</em></h2><p>Sign in to see your orders, or use your confirmation email and order number, Shiprocket ID, or AWB to look up a guest order.</p><form className="tracking-form" onSubmit={trackOrders}><input required type="email" placeholder="you@example.com" value={user?.email || orderSearch} onChange={(event) => setOrderSearch(event.target.value)} disabled={Boolean(user)} /><input required={!user} placeholder="Order number, Shiprocket ID, or AWB" value={orderIdSearch} onChange={(event) => setOrderIdSearch(event.target.value)} /><button className="button button-dark">Find my order <ArrowRight size={15} /></button></form>{orderResults && <OrderList orders={orderResults} compact returnPolicy={returnPolicy} onRequestReturn={createReturnRequest} returnPendingId={returnPendingId} onRefreshTracking={refreshTracking} trackingPendingId={trackingPendingId} onRefreshReturnTracking={refreshReturnTracking} returnTrackingPendingId={returnTrackingPendingId} onRefreshExchangeTracking={refreshExchangeTracking} exchangeTrackingPendingId={exchangeTrackingPendingId} />}</div></div>}
       {(page === "shop" || page === "cart" || page === "tracking") && !footerVisible && <SupportChat user={user} />}
     </>
   );
@@ -1228,6 +1601,49 @@ function FooterSettingsManager({ settings, onSave }: { settings: StorefrontFoote
     </section>
     {error && <p className="announcement-error">{error}</p>}
     <div className="announcement-manager-actions"><button type="submit" className="button button-dark" disabled={saving}>{saving ? "Saving…" : "Save footer settings"} <Check size={14} /></button></div>
+  </form>;
+}
+
+function ShippingSettingsManager({ settings, onSave }: { settings: StoreShippingSettings; onSave: (settings: StoreShippingSettings) => Promise<void> }) {
+  const [draft, setDraft] = useState<StoreShippingSettings>(settings);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => setDraft(settings), [settings]);
+
+  const update = (patch: Partial<StoreShippingSettings>) =>
+    setDraft((current) => ({ ...current, ...patch }));
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(draft);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save shipping settings.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <form className="shipping-settings-manager" onSubmit={submit}>
+    <section className="admin-card shipping-settings-card">
+      <div className="card-heading"><div><h2>Parcel dimensions</h2><p>Used for serviceability checks, lowest-price courier rates, and shipment creation.</p></div></div>
+      <div className="shipping-pickup-pin"><MapPin size={14} /><span>Pickup PIN</span><strong>{draft.pickupPincode || "560015"}</strong><small>7th Cross Road, Kammagondahalli, Jalahalli West, Bengaluru</small></div>
+      <div className="shipping-dimensions">
+        <label>Length (cm)<input type="number" min="0.1" max="200" step="0.1" required value={draft.packageLengthCm || ""} onChange={(event) => update({ packageLengthCm: Number(event.target.value) })} /></label>
+        <label>Breadth (cm)<input type="number" min="0.1" max="200" step="0.1" required value={draft.packageBreadthCm || ""} onChange={(event) => update({ packageBreadthCm: Number(event.target.value) })} /></label>
+        <label>Height (cm)<input type="number" min="0.1" max="200" step="0.1" required value={draft.packageHeightCm || ""} onChange={(event) => update({ packageHeightCm: Number(event.target.value) })} /></label>
+      </div>
+      <p className="shipping-settings-note">Enter the outer packed parcel size. Checkout rates cannot be confirmed until all three dimensions are saved.</p>
+    </section>
+    <section className="admin-card shipping-settings-card">
+      <div className="card-heading"><div><h2>Customer returns</h2><p>Delivered orders are eligible during the configured window. Customers can request a return from order tracking.</p></div></div>
+      <label className="shipping-return-toggle"><input type="checkbox" checked={draft.customerReturnsEnabled} onChange={(event) => update({ customerReturnsEnabled: event.target.checked })} /><span><strong>Enable customer return requests</strong><small>Requests are checked against delivery date and return-window settings.</small></span></label>
+      <label className="shipping-return-window">Return window (days)<input type="number" min="1" max="90" step="1" required value={draft.returnWindowDays} onChange={(event) => update({ returnWindowDays: Number(event.target.value) })} /><small>Choose between 1 and 90 days from delivery.</small></label>
+    </section>
+    {error && <p className="announcement-error">{error}</p>}
+    <div className="announcement-manager-actions"><button type="submit" className="button button-dark" disabled={saving}>{saving ? "Saving…" : "Save shipping settings"} <Check size={14} /></button></div>
   </form>;
 }
 
@@ -1568,7 +1984,6 @@ function StoreFooter({ footerSettings, leftProduct, rightProduct, onSubscribe, o
       <div className="footer-main-grid">
         <section className="footer-brand-block">
           <button className="footer-brand-home" onClick={onHome} aria-label="Siri’s Home Mades home"><BrandLogo variant="light" className="footer-brand-logo" /></button>
-          <p className="footer-love-line">Homemade with Love <Heart size={21} /></p>
         </section>
         <nav className="footer-link-column" aria-label="Quick links">
           <h2><Home size={24} /> Quick Links</h2>
@@ -1627,11 +2042,11 @@ function ProductCard({ product, index, favorite, onFavorite, onAdd, onOpen }: { 
   </article>;
 }
 
-function AdminPanel({ page, user, products, orders, customers, paymentOverview, productSearchAnalytics, searchAnalyticsLoading, announcement, footerSettings, onSaveAnnouncement, onSaveFooterSettings, onRefreshSearchAnalytics, onAccount, onNavigate, onNewProduct, onEditProduct, onDeleteProduct, onUpdateOrder, onShiprocket, shippingPendingId }: { page: Page; user: User | null; products: Product[]; orders: Order[]; customers: Customer[]; paymentOverview: PaymentOverview | null; productSearchAnalytics: ProductSearchAnalytics | null; searchAnalyticsLoading: boolean; announcement: AnnouncementConfig; footerSettings: StorefrontFooterSettings; onSaveAnnouncement: (config: AnnouncementConfig) => Promise<void>; onSaveFooterSettings: (settings: StorefrontFooterSettings) => Promise<void>; onRefreshSearchAnalytics: () => void; onAccount: () => void; onNavigate: (page: Page) => void; onNewProduct: () => void; onEditProduct: (product: Product) => void; onDeleteProduct: (product: Product) => void; onUpdateOrder: (order: Order, status: string) => void; onShiprocket: (order: Order) => void; shippingPendingId: string | null }) {
+function AdminPanel({ page, user, products, orders, customers, paymentOverview, productSearchAnalytics, searchAnalyticsLoading, announcement, footerSettings, shippingSettings, onSaveAnnouncement, onSaveFooterSettings, onSaveShippingSettings, onReviewReturn, onIssueReturnRefund, onCreateExchangeShipment, onRefreshOrderTracking, onRefreshReturnTracking, onRefreshExchangeTracking, trackingPendingId, returnTrackingPendingId, exchangeTrackingPendingId, returnReviewPendingId, onRefreshSearchAnalytics, onAccount, onNavigate, onNewProduct, onEditProduct, onDeleteProduct, onUpdateOrder, onShiprocket, shippingPendingId }: { page: Page; user: User | null; products: Product[]; orders: Order[]; customers: Customer[]; paymentOverview: PaymentOverview | null; productSearchAnalytics: ProductSearchAnalytics | null; searchAnalyticsLoading: boolean; announcement: AnnouncementConfig; footerSettings: StorefrontFooterSettings; shippingSettings: StoreShippingSettings; onSaveAnnouncement: (config: AnnouncementConfig) => Promise<void>; onSaveFooterSettings: (settings: StorefrontFooterSettings) => Promise<void>; onSaveShippingSettings: (settings: StoreShippingSettings) => Promise<void>; onReviewReturn: (order: Order, decision: "approve" | "reject", resolution?: "Refund" | "Exchange", rejectionReason?: string) => void; onIssueReturnRefund: (order: Order) => void; onCreateExchangeShipment: (order: Order) => void; onRefreshOrderTracking: (order: Order) => void; onRefreshReturnTracking: (order: Order) => void; onRefreshExchangeTracking: (order: Order) => void; trackingPendingId: string | null; returnTrackingPendingId: string | null; exchangeTrackingPendingId: string | null; returnReviewPendingId: string | null; onRefreshSearchAnalytics: () => void; onAccount: () => void; onNavigate: (page: Page) => void; onNewProduct: () => void; onEditProduct: (product: Product) => void; onDeleteProduct: (product: Product) => void; onUpdateOrder: (order: Order, status: string) => void; onShiprocket: (order: Order) => void; shippingPendingId: string | null }) {
   const isAdmin = user?.role === "admin";
   const revenue = orders.filter((order) => order.status !== "Cancelled").reduce((total, order) => total + order.total, 0);
-  const nav = [{ id: "dashboard" as const, label: "Overview", icon: LayoutDashboard }, { id: "orders" as const, label: "Orders", icon: Package, count: orders.filter((order) => order.status === "Processing").length }, { id: "products" as const, label: "Products", icon: Box }, { id: "customers" as const, label: "Customers", icon: Users }, { id: "announcement" as const, label: "Announcement", icon: Sparkles }, { id: "footer" as const, label: "Footer & socials", icon: Share2 }];
-  const title = page === "dashboard" ? "Good morning, CRM." : page === "announcement" ? "Announcement bar" : page === "footer" ? "Footer & socials" : page[0].toUpperCase() + page.slice(1);
+  const nav = [{ id: "dashboard" as const, label: "Overview", icon: LayoutDashboard }, { id: "orders" as const, label: "Orders", icon: Package, count: orders.filter((order) => order.status === "Processing").length }, { id: "products" as const, label: "Products", icon: Box }, { id: "customers" as const, label: "Customers", icon: Users }, { id: "announcement" as const, label: "Announcement", icon: Sparkles }, { id: "footer" as const, label: "Footer & socials", icon: Share2 }, { id: "shipping" as const, label: "Shipping & returns", icon: Truck }];
+  const title = page === "dashboard" ? "Good morning, CRM." : page === "announcement" ? "Announcement bar" : page === "footer" ? "Footer & socials" : page === "shipping" ? "Shipping & returns" : page[0].toUpperCase() + page.slice(1);
   return <div className="admin-layout">
     <aside className="admin-sidebar">
       <div className="sidebar-store"><BrandLogo variant="light" className="sidebar-brand-logo" /><ChevronDown size={14} /></div>
@@ -1639,14 +2054,15 @@ function AdminPanel({ page, user, products, orders, customers, paymentOverview, 
       <nav>{nav.map(({ id, label, icon: Icon, count }) => <button key={id} onClick={() => onNavigate(id)} className={`sidebar-link ${page === id ? "selected" : ""}`}><Icon size={17} />{label}{count ? <span className="sidebar-count">{count}</span> : null}</button>)}</nav>
       <div className="sidebar-bottom"><button className="sidebar-link"><Settings size={17} /> Settings</button><div className="sidebar-help"><div className="help-orb"><CircleHelp size={17} /></div><strong>Need a hand?</strong><p>We’re here to help you make it happen.</p><button>Visit our help center <ArrowUpRight size={12} /></button></div><div className="sidebar-profile"><div className="profile-pic">{user?.name?.slice(0, 1).toUpperCase() || "A"}</div><span><strong>{user?.name || "CRM Admin"}</strong><small>{user?.email || "Store administrator"}</small></span><ChevronDown size={14} /></div></div>
     </aside>
-    <main className="admin-main"><div className="admin-page-heading"><div><div className="breadcrumb">Workspace <ChevronRight size={12} /> <span>{page === "dashboard" ? "Overview" : title}</span></div><h1>{title}</h1><p>{page === "dashboard" ? "Here’s what’s happening with your store today." : page === "products" ? "Create, update, and curate your collection." : page === "orders" ? "Keep every delivery moving in the right direction." : page === "customers" ? "Get to know the people behind every order." : page === "announcement" ? "Manage the scrolling message above the storefront header." : page === "footer" ? "Update your footer signup contact and social profile links." : "Your store at a glance."}</p></div>{isAdmin && <div className="heading-actions"><button className="outline-button"><ArrowDown size={15} /> Export</button>{page === "products" && <button className="button button-dark" onClick={onNewProduct}><Plus size={16} /> Add product</button>}{page === "dashboard" && <button className="button button-dark" onClick={onNewProduct}><Plus size={16} /> Add product</button>}</div>}</div>
+    <main className="admin-main"><div className="admin-page-heading"><div><div className="breadcrumb">Workspace <ChevronRight size={12} /> <span>{page === "dashboard" ? "Overview" : title}</span></div><h1>{title}</h1><p>{page === "dashboard" ? "Here’s what’s happening with your store today." : page === "products" ? "Create, update, and curate your collection." : page === "orders" ? "Keep every delivery moving in the right direction." : page === "customers" ? "Get to know the people behind every order." : page === "announcement" ? "Manage the scrolling message above the storefront header." : page === "footer" ? "Update your footer signup contact and social profile links." : page === "shipping" ? "Set parcel dimensions and your customer return policy." : "Your store at a glance."}</p></div>{isAdmin && <div className="heading-actions"><button className="outline-button"><ArrowDown size={15} /> Export</button>{page === "products" && <button className="button button-dark" onClick={onNewProduct}><Plus size={16} /> Add product</button>}{page === "dashboard" && <button className="button button-dark" onClick={onNewProduct}><Plus size={16} /> Add product</button>}</div>}</div>
       {isAdmin ? <>
         {page === "dashboard" && <Dashboard products={products} orders={orders} customers={customers} paymentOverview={paymentOverview} productSearchAnalytics={productSearchAnalytics} searchAnalyticsLoading={searchAnalyticsLoading} onRefreshSearchAnalytics={onRefreshSearchAnalytics} revenue={revenue} onNavigate={onNavigate} onUpdateOrder={onUpdateOrder} onShiprocket={onShiprocket} shippingPendingId={shippingPendingId} onNewProduct={onNewProduct} onEditProduct={onEditProduct} onDeleteProduct={onDeleteProduct} />}
         {page === "products" && <ProductManager products={products} onNew={onNewProduct} onEdit={onEditProduct} onDelete={onDeleteProduct} />}
-        {page === "orders" && <OrderList orders={orders} onUpdate={onUpdateOrder} onShiprocket={onShiprocket} shippingPendingId={shippingPendingId} />}
+        {page === "orders" && <OrderList orders={orders} onUpdate={onUpdateOrder} onShiprocket={onShiprocket} shippingPendingId={shippingPendingId} onAdminRefreshTracking={onRefreshOrderTracking} trackingPendingId={trackingPendingId} onAdminRefreshReturnTracking={onRefreshReturnTracking} returnTrackingPendingId={returnTrackingPendingId} onAdminRefreshExchangeTracking={onRefreshExchangeTracking} exchangeTrackingPendingId={exchangeTrackingPendingId} onReviewReturn={onReviewReturn} onIssueReturnRefund={onIssueReturnRefund} onCreateExchangeShipment={onCreateExchangeShipment} returnReviewPendingId={returnReviewPendingId} />}
         {page === "customers" && <CustomerList customers={customers} orders={orders} />}
         {page === "announcement" && <AnnouncementManager config={announcement} onSave={onSaveAnnouncement} />}
         {page === "footer" && <FooterSettingsManager settings={footerSettings} onSave={onSaveFooterSettings} />}
+        {page === "shipping" && <ShippingSettingsManager settings={shippingSettings} onSave={onSaveShippingSettings} />}
       </> : <div className="admin-access-card"><span className="access-shield"><ShieldCheck size={23} /></span><h2>CRM access is protected.</h2><p>{user ? "This account doesn’t have store administrator access." : "Sign in with a CRM administrator account created through the API setup endpoint."}</p><button className="button button-dark" onClick={onAccount}>{user ? "Switch account" : "Sign in to CRM"} <ArrowRight size={15} /></button></div>}
     </main></div>;
 }
@@ -1774,9 +2190,20 @@ function ProductManager({ products, onNew, onEdit, onDelete }: { products: Produ
   return <section className="admin-card table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search products" placeholder="Search products..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button"><Filter size={14} /> Filter</button><span className="table-count">{visibleProducts.length} products</span></div><div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>STATUS</th><th>INVENTORY</th><th>PRICE (250G / 500G)</th><th>CATEGORY</th><th></th></tr></thead><tbody>{visibleProducts.map((product) => <tr key={product.id}><td><div className="table-product"><img src={product.image} alt="" /><span><strong>{product.name}</strong><small>{product.id}</small></span></div></td><td><span className="status-pill status-active"><i /> Active</span></td><td><span className={product.stock < 10 ? "stock-low" : ""}>{product.stock} in stock</span></td><td><strong>{money(product.price)} / {money(product.price500)}</strong>{product.compareAt && <del className="table-compare">{money(product.compareAt)}</del>}</td><td>{product.category}</td><td><div className="row-actions"><button onClick={() => onEdit(product)} aria-label={`Edit ${product.name}`}><Pencil size={15} /></button><button onClick={() => onDelete(product)} aria-label={`Remove ${product.name}`}><X size={16} /></button></div></td></tr>)}</tbody></table></div>{!visibleProducts.length && <div className="quiet-empty">{normalizedSearch ? "No products match your search." : "No products in your catalog yet."}</div>}<div className="table-footer"><span>Showing {visibleProducts.length} of {products.length} products</span><button onClick={onNew}>Add another product <Plus size={14} /></button></div></section>;
 }
 
-function OrderList({ orders, onUpdate, onShiprocket, shippingPendingId, onRefreshTracking, trackingPendingId, compact = false }: { orders: Order[]; onUpdate?: (order: Order, status: string) => void; onShiprocket?: (order: Order) => void; shippingPendingId?: string | null; onRefreshTracking?: (order: Order) => void; trackingPendingId?: string | null; compact?: boolean }) {
+function OrderList({ orders, onUpdate, onShiprocket, shippingPendingId, onRefreshTracking, onAdminRefreshTracking, trackingPendingId, returnPolicy, onRequestReturn, returnPendingId, onRefreshReturnTracking, onAdminRefreshReturnTracking, returnTrackingPendingId, onRefreshExchangeTracking, onAdminRefreshExchangeTracking, exchangeTrackingPendingId, onReviewReturn, onIssueReturnRefund, onCreateExchangeShipment, returnReviewPendingId, compact = false }: { orders: Order[]; onUpdate?: (order: Order, status: string) => void; onShiprocket?: (order: Order) => void; shippingPendingId?: string | null; onRefreshTracking?: (order: Order) => void; onAdminRefreshTracking?: (order: Order) => void; trackingPendingId?: string | null; returnPolicy?: ReturnPolicy; onRequestReturn?: (order: Order, reason: string) => void; returnPendingId?: string | null; onRefreshReturnTracking?: (order: Order) => void; onAdminRefreshReturnTracking?: (order: Order) => void; returnTrackingPendingId?: string | null; onRefreshExchangeTracking?: (order: Order) => void; onAdminRefreshExchangeTracking?: (order: Order) => void; exchangeTrackingPendingId?: string | null; onReviewReturn?: (order: Order, decision: "approve" | "reject", resolution?: "Refund" | "Exchange", rejectionReason?: string) => void; onIssueReturnRefund?: (order: Order) => void; onCreateExchangeShipment?: (order: Order) => void; returnReviewPendingId?: string | null; compact?: boolean }) {
   const [searchTerm, setSearchTerm] = useState("");
+  const [returnReasons, setReturnReasons] = useState<Record<string, string>>({});
+  const [returnResolutions, setReturnResolutions] = useState<Record<string, "Refund" | "Exchange">>({});
   if (compact) return <div className="tracking-results">{orders.map((order) => {
+    const returnRequest = order.returnRequest;
+    const deliveredAt = Date.parse(order.deliveredAtUtc || order.createdAt);
+    const withinReturnWindow = returnPolicy
+      ? Number.isFinite(deliveredAt) && Date.now() <= deliveredAt + returnPolicy.returnWindowDays * 86400000
+      : false;
+    const canRequestReturn = returnPolicy?.enabled &&
+      order.status.toLowerCase() === "delivered" &&
+      withinReturnWindow &&
+      (!returnRequest || returnRequest.status.toLowerCase() === "rejected");
     const orderMessage = [
       `Hello, I need help with order ${order.id}.`,
       `Items: ${order.items.map((item) => `${item.quantity} x ${item.name} (${item.size || "250g"})`).join(", ")}`,
@@ -1791,14 +2218,45 @@ function OrderList({ orders, onUpdate, onShiprocket, shippingPendingId, onRefres
       <div className="tracking-items">{order.items.map((item) => <span key={`${item.productId}-${item.size || "250g"}`}>{item.quantity} × {item.name} · {item.size || "250g"}</span>)}</div>
       <div className="tracking-progress"><span className={["Processing", "Packed", "Shipped", "Delivered"].includes(order.status) ? "done" : ""} /><i /><span className={["Packed", "Shipped", "Delivered"].includes(order.status) ? "done" : ""} /><i /><span className={["Shipped", "Delivered"].includes(order.status) ? "done" : ""} /><i /><span className={order.status === "Delivered" ? "done" : ""} /></div>
       <div className="progress-labels"><span>Confirmed</span><span>Packed</span><span>Dispatched</span><span>Delivered</span></div>
+      {order.shiprocketOrderId && <div className="tracking-shipment-details">Shiprocket order ID <strong>{order.shiprocketOrderId}</strong></div>}
       {order.awbCode && <div className="tracking-shipment-details">Tracking ID <strong>{order.awbCode}</strong>{order.courierName && <span> · {order.courierName}</span>}</div>}
       {order.trackingHistory?.length ? <ol className="tracking-history">{[...order.trackingHistory].reverse().map((event, index) => <li key={event.eventId || `${event.status}-${event.occurredAt}-${index}`}><strong>{event.status}</strong><time>{new Date(event.occurredAt).toLocaleString()}</time>{event.location && <span>{event.location}</span>}{event.description && event.description !== event.status && <small>{event.description}</small>}</li>)}</ol> : null}
+      {returnRequest && <section className="customer-return-card">
+        <div className="customer-return-heading"><strong>Return · {returnRequest.status}</strong>{returnRequest.resolution && <span>{returnRequest.resolution}</span>}</div>
+        <p>{returnRequest.reason}</p>
+        {returnRequest.rejectionReason && <small>Reason: {returnRequest.rejectionReason}</small>}
+        {returnRequest.awbCode && <div className="tracking-shipment-details">Return AWB <strong>{returnRequest.awbCode}</strong>{returnRequest.courierName && <span> · {returnRequest.courierName}</span>}</div>}
+        {returnRequest.trackingHistory?.length ? <ol className="tracking-history">{[...returnRequest.trackingHistory].reverse().map((event, index) => <li key={event.eventId || `${event.status}-${event.occurredAt}-${index}`}><strong>{event.status}</strong><time>{new Date(event.occurredAt).toLocaleString()}</time>{event.location && <span>{event.location}</span>}</li>)}</ol> : null}
+        <div className="tracking-order-actions">
+          {returnRequest.trackingUrl && <a className="shipment-tracking-link" href={returnRequest.trackingUrl} target="_blank" rel="noreferrer">Track return <ArrowUpRight size={13} /></a>}
+          {returnRequest.awbCode && onRefreshReturnTracking && <button className="outline-button tracking-refresh" type="button" disabled={returnTrackingPendingId === order.id} onClick={() => onRefreshReturnTracking(order)}>{returnTrackingPendingId === order.id ? "Refreshing…" : "Refresh return tracking"}</button>}
+        </div>
+        {returnRequest.replacementShipment && <div className="customer-return-replacement">
+          <strong>Replacement shipment</strong>
+          {returnRequest.replacementShipment.awbCode && <span>AWB {returnRequest.replacementShipment.awbCode}{returnRequest.replacementShipment.courierName ? ` · ${returnRequest.replacementShipment.courierName}` : ""}</span>}
+          {returnRequest.replacementShipment.trackingHistory?.length ? <ol className="tracking-history">{[...returnRequest.replacementShipment.trackingHistory].reverse().map((event, index) => <li key={event.eventId || `${event.status}-${event.occurredAt}-${index}`}><strong>{event.status}</strong><time>{new Date(event.occurredAt).toLocaleString()}</time>{event.location && <span>{event.location}</span>}</li>)}</ol> : null}
+          <div className="tracking-order-actions">
+            {returnRequest.replacementShipment.trackingUrl && <a className="shipment-tracking-link" href={returnRequest.replacementShipment.trackingUrl} target="_blank" rel="noreferrer">Track replacement <ArrowUpRight size={13} /></a>}
+            {returnRequest.replacementShipment.awbCode && onRefreshExchangeTracking && <button className="outline-button tracking-refresh" type="button" disabled={exchangeTrackingPendingId === order.id} onClick={() => onRefreshExchangeTracking(order)}>{exchangeTrackingPendingId === order.id ? "Refreshing…" : "Refresh replacement tracking"}</button>}
+          </div>
+        </div>}
+      </section>}
       <div className="tracking-order-actions">
         {order.trackingUrl && <a className="shipment-tracking-link" href={order.trackingUrl} target="_blank" rel="noreferrer">Track shipment <ArrowUpRight size={13} /></a>}
         {order.awbCode && onRefreshTracking && <button className="outline-button tracking-refresh" type="button" disabled={trackingPendingId === order.id} onClick={() => onRefreshTracking(order)}>{trackingPendingId === order.id ? "Refreshing…" : "Refresh tracking"}</button>}
         {!order.awbCode && <span className="tracking-pending">Carrier tracking starts after an AWB is assigned.</span>}
         {PUBLIC_WHATSAPP_NUMBER && <a className="whatsapp-order-link" href={whatsAppLink(PUBLIC_WHATSAPP_NUMBER, orderMessage)} target="_blank" rel="noreferrer"><MessageCircle size={13} /> Message us on WhatsApp</a>}
       </div>
+      {canRequestReturn && onRequestReturn && <form className="customer-return-form" onSubmit={(event) => {
+        event.preventDefault();
+        const reason = returnReasons[order.id]?.trim();
+        if (reason) onRequestReturn(order, reason);
+      }}>
+        <label>Request a return<textarea required maxLength={1000} value={returnReasons[order.id] || ""} onChange={(event) => setReturnReasons((current) => ({ ...current, [order.id]: event.target.value }))} placeholder="Tell us why you’d like to return this order." /></label>
+        <small>Requests are available for {returnPolicy?.returnWindowDays} days after delivery.</small>
+        <button className="outline-button" type="submit" disabled={returnPendingId === order.id}>{returnPendingId === order.id ? "Submitting…" : "Submit return request"} <ArrowRight size={13} /></button>
+      </form>}
+      {!returnRequest && returnPolicy?.enabled && order.status.toLowerCase() === "delivered" && !withinReturnWindow && <p className="return-window-ended">The return window for this order has ended.</p>}
       <div className="tracking-total">Order total <strong>{money(order.total)}</strong></div>
     </div>;
   })}</div>;
@@ -1816,7 +2274,38 @@ function OrderList({ orders, onUpdate, onShiprocket, shippingPendingId, onRefres
       ...(order.courierName ? [`Courier: ${order.courierName}`] : []),
       ...(order.trackingUrl ? [`Track here: ${order.trackingUrl}`] : []),
     ].join("\n");
-    return <tr key={order.id}><td><strong className="order-id">{order.id}</strong></td><td>{new Date(order.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</td><td><div className="customer-cell"><strong>{order.customer}</strong><small>{order.email}</small></div></td><td>{order.items.reduce((sum, item) => sum + item.quantity, 0)} items</td><td><select className={`status-select ${order.status.toLowerCase()}`} aria-label={`Update status for ${order.id}`} value={order.status} onChange={(event) => onUpdate?.(order, event.target.value)}><option>Processing</option><option>Packed</option><option>Shipped</option><option>Delivered</option><option>Cancelled</option></select></td><td><strong>{money(order.total)}</strong></td><td><div className="order-shipping-actions">{order.trackingUrl && <a className="shipment-tracking-link" href={order.trackingUrl} target="_blank" rel="noreferrer">Track <ArrowUpRight size={12} /></a>}{(!order.pickupRequested || !order.awbCode) && <button className="outline-button shipment-button" disabled={!order.shipping || !onShiprocket || order.pickupRequested === true || order.status === "Cancelled" || shippingPendingId === order.id} onClick={() => onShiprocket?.(order)}>{shippingPendingId === order.id ? "Creating…" : order.shiprocketOrderId ? "Retry pickup" : "Create shipment"}</button>}{order.shipping?.phone && <a className="whatsapp-order-link" href={whatsAppLink(order.shipping.phone, customerMessage)} target="_blank" rel="noreferrer"><MessageCircle size={12} /> Message customer</a>}</div></td></tr>;
+    const returnRequest = order.returnRequest;
+    return <tr key={order.id}>
+      <td><strong className="order-id">{order.id}</strong></td>
+      <td>{new Date(order.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</td>
+      <td><div className="customer-cell"><strong>{order.customer}</strong><small>{order.email}</small></div></td>
+      <td>{order.items.reduce((sum, item) => sum + item.quantity, 0)} items</td>
+      <td><select className={`status-select ${order.status.toLowerCase()}`} aria-label={`Update status for ${order.id}`} value={order.status} onChange={(event) => onUpdate?.(order, event.target.value)}><option>Processing</option><option>Packed</option><option>Shipped</option><option>Delivered</option><option>Cancelled</option></select></td>
+      <td><strong>{money(order.total)}</strong></td>
+      <td><div className="order-shipping-actions">
+        {returnRequest && <div className="admin-return-controls">
+          <strong>Return · {returnRequest.status}</strong>
+          {returnRequest.resolution && <small>{returnRequest.resolution}</small>}
+          {returnRequest.awbCode && onAdminRefreshReturnTracking && <button className="outline-button tracking-refresh" disabled={returnTrackingPendingId === order.id} onClick={() => onAdminRefreshReturnTracking(order)}>{returnTrackingPendingId === order.id ? "Refreshing…" : "Refresh return"}</button>}
+          {returnRequest.replacementShipment?.awbCode && onAdminRefreshExchangeTracking && <button className="outline-button tracking-refresh" disabled={exchangeTrackingPendingId === order.id} onClick={() => onAdminRefreshExchangeTracking(order)}>{exchangeTrackingPendingId === order.id ? "Refreshing…" : "Refresh replacement"}</button>}
+          {returnRequest.status === "Requested" && <>
+            <select aria-label={`Return resolution for ${order.id}`} value={returnResolutions[order.id] || "Refund"} onChange={(event) => setReturnResolutions((current) => ({ ...current, [order.id]: event.target.value as "Refund" | "Exchange" }))}><option value="Refund">Refund</option><option value="Exchange">Exchange</option></select>
+            <button className="outline-button shipment-button" disabled={returnReviewPendingId === order.id} onClick={() => onReviewReturn?.(order, "approve", returnResolutions[order.id] || "Refund")}>Approve</button>
+            <button className="text-button" disabled={returnReviewPendingId === order.id} onClick={() => { const reason = window.prompt("Why is this return being rejected?")?.trim(); if (reason) onReviewReturn?.(order, "reject", undefined, reason); }}>Reject</button>
+          </>}
+          {returnRequest.status === "Approved" && <button className="outline-button shipment-button" disabled={returnReviewPendingId === order.id} onClick={() => onReviewReturn?.(order, "approve", returnRequest.resolution as "Refund" | "Exchange")}>Retry return shipment</button>}
+          {returnRequest.status === "Returned - refund due" && <button className="outline-button shipment-button" disabled={returnReviewPendingId === order.id} onClick={() => onIssueReturnRefund?.(order)}>Issue refund</button>}
+          {(returnRequest.status === "Returned - exchange due" || returnRequest.status === "Exchange replacement pending") && <>
+            <small>Replacement uses the original order items.</small>
+            <button className="outline-button shipment-button" disabled={returnReviewPendingId === order.id} onClick={() => onCreateExchangeShipment?.(order)}>{returnReviewPendingId === order.id ? "Creating…" : returnRequest.status === "Exchange replacement pending" ? "Retry replacement" : "Create replacement"}</button>
+          </>}
+        </div>}
+        {order.trackingUrl && <a className="shipment-tracking-link" href={order.trackingUrl} target="_blank" rel="noreferrer">Track <ArrowUpRight size={12} /></a>}
+        {order.awbCode && onAdminRefreshTracking && <button className="outline-button tracking-refresh" disabled={trackingPendingId === order.id} onClick={() => onAdminRefreshTracking(order)}>{trackingPendingId === order.id ? "Refreshing…" : "Refresh tracking"}</button>}
+        {(!order.pickupRequested || !order.awbCode) && <button className="outline-button shipment-button" disabled={!order.shipping || !onShiprocket || order.status.toLowerCase() === "cancelled" || shippingPendingId === order.id} onClick={() => onShiprocket?.(order)}>{shippingPendingId === order.id ? "Creating…" : order.shiprocketOrderId ? "Continue shipment" : "Create shipment"}</button>}
+        {order.shipping?.phone && <a className="whatsapp-order-link" href={whatsAppLink(order.shipping.phone, customerMessage)} target="_blank" rel="noreferrer"><MessageCircle size={12} /> Message customer</a>}
+      </div></td>
+    </tr>;
   })}</tbody></table></div>{!visibleOrders.length && <div className="quiet-empty"><Package size={20} />{normalizedSearch ? "No orders match your search." : "Your orders will appear here."}</div>}<div className="table-footer"><span>Showing {visibleOrders.length} of {orders.length} orders</span><span>Up to date <Check size={13} /></span></div></section>;
 }
 
@@ -2136,6 +2625,20 @@ function AccountForm({ user, onSubmit, onUpdateUsername, onLogout, notify, defau
   const [mode, setMode] = useState<"login" | "signup" | "forgot" | "reset">(() =>
     new URLSearchParams(window.location.hash.slice(1)).has("resetToken") ? "reset" : defaultMode,
   );
+  const [signupPhoneCountryCode, setSignupPhoneCountryCode] = useState<PhoneCountry["countryCode"]>("IN");
+  const [signupPhoneError, setSignupPhoneError] = useState("");
+  const submitAccountForm = (event: FormEvent<HTMLFormElement>) => {
+    if (!crmMode && mode === "signup") {
+      const phone = String(new FormData(event.currentTarget).get("phone") || "");
+      const error = getPhoneValidationError(phone, signupPhoneCountryCode);
+      setSignupPhoneError(error);
+      if (error) {
+        event.preventDefault();
+        return;
+      }
+    }
+    onSubmit(event);
+  };
   if (user) return <div className="account-signed-in"><span className="account-avatar">{user.name.slice(0, 1)}</span><strong>{user.name}</strong><span>{user.email}</span>{crmMode && user.role === "admin" && <form className="stack-form account-username-form" onSubmit={onUpdateUsername}><label>CRM username<input name="username" required minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,30}[A-Za-z0-9]" defaultValue={user.username || ""} autoComplete="username" /></label><button className="button button-dark full-button">{user.username ? "Update CRM username" : "Set CRM username"}</button></form>}<button className="outline-button signout-button" onClick={onLogout}><LogOut size={15} /> Sign out</button></div>;
   return <>
     <h2 className="account-form-title">{mode === "signup" ? "Create Your Account" : mode === "forgot" ? "Forgot Password?" : mode === "reset" ? "Reset Your Password" : crmMode ? "CRM Sign In" : "Welcome Back"}</h2>
@@ -2150,11 +2653,11 @@ function AccountForm({ user, onSubmit, onUpdateUsername, onLogout, notify, defau
       }}><GoogleMark /> Continue with Google</button>
       <div className="form-separator"><span /> or with your email <span /></div>
     </>}
-    <form className="stack-form" onSubmit={onSubmit}>
+    <form className="stack-form" onSubmit={submitAccountForm}>
       <input type="hidden" name="mode" value={mode} />
       {crmMode ? <label>Username or admin email<input name="username" required autoComplete="username" placeholder="CRM username or admin email" /></label> : mode === "signup" && <div className="two-fields account-name-fields"><label>First name<input name="firstName" required autoComplete="given-name" /></label><label>Last name<input name="lastName" required autoComplete="family-name" /></label></div>}
       {!crmMode && mode !== "reset" && <label>Email address<input name="email" type="email" required placeholder="you@example.com" autoComplete="email" /></label>}
-      {!crmMode && mode === "signup" && <div className="phone-number-field"><label htmlFor="signup-mobile-number">Mobile number</label><span className="phone-number-inputs"><PhoneCountryCodePicker /><input id="signup-mobile-number" name="phone" type="tel" required inputMode="tel" placeholder="Mobile number" autoComplete="tel" /></span></div>}
+      {!crmMode && mode === "signup" && <div className="phone-number-field"><label htmlFor="signup-mobile-number">Mobile number</label><span className="phone-number-inputs"><PhoneCountryCodePicker countryCode={signupPhoneCountryCode} onCountryChange={(countryCode) => { setSignupPhoneCountryCode(countryCode); setSignupPhoneError(""); }} /><input type="hidden" name="phoneRegion" value={signupPhoneCountryCode} /><input id="signup-mobile-number" name="phone" type="tel" required maxLength={24} inputMode="tel" placeholder="Mobile number" autoComplete="tel-national" aria-invalid={Boolean(signupPhoneError)} aria-describedby={signupPhoneError ? "signup-phone-error" : undefined} onBlur={(event) => setSignupPhoneError(getPhoneValidationError(event.currentTarget.value, signupPhoneCountryCode))} onChange={(event) => { if (signupPhoneError) setSignupPhoneError(getPhoneValidationError(event.currentTarget.value, signupPhoneCountryCode)); }} /></span>{signupPhoneError && <span id="signup-phone-error" className="field-error" role="alert">{signupPhoneError}</span>}</div>}
       {(crmMode || mode === "login" || mode === "signup" || mode === "reset") && <label>{mode === "reset" ? "New password" : "Password"}<input name="password" type="password" required minLength={crmMode ? undefined : 8} placeholder={crmMode ? "Enter your CRM password" : "At least 8 characters"} autoComplete={mode === "signup" || mode === "reset" ? "new-password" : "current-password"} /></label>}
       {!crmMode && (mode === "signup" || mode === "reset") && <label>Re-enter password<input name="confirmPassword" type="password" required minLength={8} placeholder="Enter your password again" autoComplete="new-password" /></label>}
       {!crmMode && mode === "login" && <button type="button" className="forgot-password-link" onClick={() => setMode("forgot")}>Forgot password?</button>}
@@ -2186,9 +2689,45 @@ function CheckoutForm({
 }) {
   const [firstName, ...remainingName] = (user?.name || "").split(" ");
   const [couponCode, setCouponCode] = useState(review?.pricing.couponCode || "");
+  const initialCountryCode = PHONE_COUNTRIES.find((country) =>
+    country.name.toLocaleLowerCase() === shipping?.country?.trim().toLocaleLowerCase(),
+  )?.countryCode || "IN";
+  const [countryCode, setCountryCode] = useState<PhoneCountry["countryCode"]>(initialCountryCode);
+  const [state, setState] = useState(shipping?.state || "");
+  const [district, setDistrict] = useState("");
+  const [phoneError, setPhoneError] = useState("");
   useEffect(() => {
     setCouponCode(review?.pricing.couponCode || "");
   }, [review?.pricing.couponCode]);
+
+  const countryRegions = allCountries.find(([, code]) => code === countryCode)?.[2] || [];
+  const states = countryCode === "IN"
+    ? INDIA_STATES.map((item) => item.name)
+    : countryRegions.map(([name]) => name).sort((first, second) => first.localeCompare(second, "en"));
+  const indiaState = countryCode === "IN" ? INDIA_STATES.find((item) => item.name === state) : undefined;
+  const districts = indiaState ? getDistricts(indiaState.code).map((item) => item.name).sort((first, second) => first.localeCompare(second, "en")) : [];
+  const defaultPhone = shipping?.phone || user?.phone || "";
+  const parsedDefaultPhone = parsePhoneNumberFromString(defaultPhone, countryCode);
+  const phoneInputDefault = parsedDefaultPhone?.nationalNumber || defaultPhone;
+
+  const changeCountry = (nextCountryCode: PhoneCountry["countryCode"]) => {
+    setCountryCode(nextCountryCode);
+    setState("");
+    setDistrict("");
+    setPhoneError("");
+  };
+
+  const validatePhone = (phone: string) => {
+    return getPhoneValidationError(phone, countryCode);
+  };
+
+  const submitCheckoutForm = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const phone = String(new FormData(event.currentTarget).get("phone") || "");
+    const error = validatePhone(phone);
+    setPhoneError(error);
+    if (!error) onSubmit(event);
+  };
 
   const applyCoupon = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -2198,14 +2737,14 @@ function CheckoutForm({
   return <>
     <p className="modal-intro">A few delivery details, then review your order before secure Razorpay payment.</p>
     <div className="checkout-assurance"><ShieldCheck size={16} /> Secure Razorpay checkout</div>
-    {!review ? <form className="stack-form checkout-form" onSubmit={onSubmit}>
+    {!review ? <form className="stack-form checkout-form" onSubmit={submitCheckoutForm}>
       <div className="two-fields"><label>First name<input name="firstName" required maxLength={80} defaultValue={shipping?.firstName || firstName || ""} autoComplete="given-name" /></label><label>Last name<input name="lastName" required maxLength={80} defaultValue={shipping?.lastName || remainingName.join(" ")} autoComplete="family-name" /></label></div>
-      <div className="two-fields"><label>Email address<input name="email" type="email" required defaultValue={shipping?.email || user?.email || ""} placeholder="you@example.com" autoComplete="email" /></label><label>Phone number<input name="phone" type="tel" required minLength={7} maxLength={24} defaultValue={shipping?.phone || user?.phone || ""} placeholder="+91 98765 43210" autoComplete="tel" /></label></div>
+      <div className="two-fields"><label>Email address<input name="email" type="email" required defaultValue={shipping?.email || user?.email || ""} placeholder="you@example.com" autoComplete="email" /></label><div className="phone-number-field"><label htmlFor="checkout-phone">Phone number</label><span className="phone-number-inputs"><PhoneCountryCodePicker countryCode={countryCode} onCountryChange={changeCountry} callingCodeFieldName="callingCode" /><input id="checkout-phone" name="phone" type="tel" required maxLength={24} defaultValue={phoneInputDefault} placeholder="Enter your number" autoComplete="tel-national" aria-invalid={Boolean(phoneError)} aria-describedby={phoneError ? "checkout-phone-error" : undefined} onBlur={(event) => setPhoneError(validatePhone(event.currentTarget.value))} onChange={(event) => { if (phoneError) setPhoneError(validatePhone(event.currentTarget.value)); }} /></span>{phoneError && <span id="checkout-phone-error" className="field-error" role="alert">{phoneError}</span>}</div></div>
       <label>Address line 1<input name="address1" required maxLength={200} defaultValue={shipping?.address1 || ""} placeholder="House number and street" autoComplete="address-line1" /></label>
       <label>Address line 2 <span className="optional">(optional)</span><input name="address2" maxLength={200} defaultValue={shipping?.address2 || ""} placeholder="Apartment, suite, floor" autoComplete="address-line2" /></label>
       <label>Nearby landmark <span className="optional">(optional)</span><input name="landmark" maxLength={120} defaultValue={shipping?.landmark || ""} placeholder="A nearby place to help your delivery" /></label>
-      <div className="two-fields"><label>City<input name="city" required maxLength={100} defaultValue={shipping?.city || ""} autoComplete="address-level2" /></label><label>State / region<input name="state" required maxLength={100} defaultValue={shipping?.state || ""} autoComplete="address-level1" /></label></div>
-      <div className="two-fields"><label>Country<input name="country" required maxLength={100} defaultValue={shipping?.country || "India"} autoComplete="country-name" /></label><label>PIN / postal code<input name="pincode" required minLength={3} maxLength={12} defaultValue={shipping?.pincode || ""} autoComplete="postal-code" /></label></div>
+      <div className="two-fields"><label>Country<select name="countryCode" required value={countryCode} onChange={(event) => changeCountry(event.currentTarget.value as PhoneCountry["countryCode"])} autoComplete="country-name"><option value="">Select a country</option>{PHONE_COUNTRIES.map((country) => <option key={country.countryCode} value={country.countryCode}>{country.name}</option>)}</select></label>{states.length ? <label>State / region<select name="state" required value={state} disabled={!countryCode} onChange={(event) => { setState(event.currentTarget.value); setDistrict(""); }} autoComplete="address-level1"><option value="">Select a state or region</option>{states.map((item) => <option key={item} value={item}>{item}</option>)}</select></label> : <label>State / region<input name="state" required maxLength={100} defaultValue={shipping?.state || ""} disabled={!countryCode} autoComplete="address-level1" /></label>}</div>
+      <div className="two-fields">{countryCode === "IN" ? <label>District<select name="city" required value={district} disabled={!state} onChange={(event) => setDistrict(event.currentTarget.value)} autoComplete="address-level2"><option value="">Select a district</option>{districts.map((item) => <option key={item} value={item}>{item}</option>)}</select></label> : <label>City / district<input name="city" required maxLength={100} defaultValue={shipping?.city || ""} autoComplete="address-level2" /> </label>}<label>PIN / postal code<input name="pincode" required minLength={countryCode === "IN" ? 6 : 3} maxLength={countryCode === "IN" ? 6 : 12} pattern={countryCode === "IN" ? "[0-9]{6}" : undefined} inputMode={countryCode === "IN" ? "numeric" : "text"} defaultValue={shipping?.pincode || ""} autoComplete="postal-code" /></label></div>
       <button className="button button-dark full-button" disabled={busy}>{busy ? "Preparing your order…" : "Continue to review"} {!busy && <ArrowRight size={15} />}</button>
     </form> : <div className="checkout-review">
       <div className="checkout-review-heading">
@@ -2226,24 +2765,13 @@ function CheckoutForm({
           <div><input id="checkout-coupon-code" value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} maxLength={32} placeholder="Enter a coupon code" />
             <button type="submit" disabled={busy || (!couponCode.trim() && !review.pricing.couponCode)}>{review.pricing.couponCode?.toUpperCase() === couponCode.trim().toUpperCase() ? "Remove" : busy ? "Checking…" : "Apply"}</button></div>
         </form>
-        <div className="checkout-coupon-offers">
-          {review.coupons.map((offer) => {
-            const applied = review.pricing.couponCode?.toUpperCase() === offer.code;
-            const description = offer.discountType === "Percentage"
-              ? `${offer.discountValue}% off · max ${money(offer.maximumDiscount)}`
-              : `${money(offer.discountValue)} off`;
-            return <button type="button" key={offer.code} disabled={busy || applied} onClick={() => {
-              setCouponCode(offer.code);
-              onApplyCoupon(offer.code);
-            }}><strong>{offer.code}</strong><span>{applied ? "Applied" : description}</span></button>;
-          })}
-        </div>
-        <p className="checkout-coupon-note">Min. order {money(499)} · one coupon per customer{review.coupons[0] ? ` · valid until ${new Date(review.coupons[0].expiresAtUtc).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}` : ""}</p>
+        <p className="checkout-coupon-note">Min. order {money(499)} · one coupon per customer</p>
       </section>
       <div className="checkout-price-summary">
         <div><span>Product subtotal</span><strong>{moneyExact(review.pricing.subtotal)}</strong></div>
         {review.pricing.discountAmount > 0 && <div className="checkout-discount-row"><span>Coupon {review.pricing.couponCode}</span><strong>−{moneyExact(review.pricing.discountAmount)}</strong></div>}
-        <div><span>Delivery</span><strong>{review.pricing.deliveryFee === 0 ? "Complimentary" : moneyExact(review.pricing.deliveryFee)}</strong></div>
+        <div><span>Delivery{review.shippingOption ? ` · ${review.shippingOption.courierName}` : ""}</span><strong>{review.pricing.deliveryFee === 0 ? "Complimentary" : moneyExact(review.pricing.deliveryFee)}</strong></div>
+        {review.shippingOption && <div className="checkout-estimate-row"><span>Estimated delivery</span><strong>{formatCheckoutDeliveryEstimate(review.shippingOption)}</strong></div>}
         <div><span>GST {review.pricing.pricesIncludeGst ? `(included at ${review.pricing.gstRate}%)` : `(${review.pricing.gstRate}%)`}</span><strong>{moneyExact(review.pricing.gstAmount)}</strong></div>
         <div className="checkout-total-row"><span>Total payable</span><strong>{moneyExact(review.pricing.total)}</strong></div>
       </div>
@@ -2253,6 +2781,91 @@ function CheckoutForm({
     </div>}
     <p className="privacy-note"><ShieldCheck size={12} /> Your delivery details are used only to fulfil your order.</p>
   </>;
+}
+
+function PaymentVerificationPanel({
+  pending,
+  busy,
+  onCheckAgain,
+}: {
+  pending: PendingPaymentVerification;
+  busy: boolean;
+  onCheckAgain: () => void;
+}) {
+  const paymentReceived = pending.result.paymentStatus === "Paid";
+  const canCheckAgain = pending.result.paymentStatus === "Pending" ||
+    (paymentReceived && ["pending", "failed"].includes(pending.result.orderCreationStatus));
+  return <section className="payment-status-panel" aria-live="polite">
+    <span className={`payment-status-icon ${paymentReceived ? "is-paid" : ""}`}>
+      {paymentReceived ? <Check size={23} /> : <ShieldCheck size={23} />}
+    </span>
+    <h3>{paymentReceived ? "Payment Successfully Received!" : "Your payment is being verified."}</h3>
+    <p>{pending.result.message}</p>
+    {pending.result.orderId && pending.result.orderCreationStatus !== "created" &&
+      <p className="payment-reference">Order reference: <strong>{pending.result.orderId}</strong></p>}
+    {canCheckAgain
+      ? <button className="button button-dark full-button" type="button" disabled={busy} onClick={onCheckAgain}>
+        {busy
+          ? "Checking securely…"
+          : paymentReceived
+            ? "Retry order placement"
+            : "Check payment status"}
+        {!busy && <ArrowRight size={15} />}
+      </button>
+      : <p className="payment-no-retry-note">Do not make another payment. Please contact store support with this reference.</p>}
+    {canCheckAgain && <p className="payment-no-retry-note">Do not make another payment while this checkout is being confirmed.</p>}
+  </section>;
+}
+
+function PaymentConfirmation({ order, onTrack }: { order: Order; onTrack: () => void }) {
+  const shipping = order.shipping;
+  const address = shipping
+    ? [
+      [shipping.address1, shipping.address2, shipping.landmark].filter(Boolean).join(", "),
+      [shipping.city, shipping.state, shipping.pincode].filter(Boolean).join(", "),
+      shipping.country,
+    ].filter(Boolean).join(", ")
+    : order.address;
+  const estimate = formatCheckoutDeliveryEstimate(order.estimatedDeliveryDate || order.estimatedDeliveryDays
+    ? {
+      courierName: order.courierName || "",
+      courierCompanyId: order.shiprocketCourierCompanyId || 0,
+      amount: order.deliveryFee || 0,
+      estimatedDeliveryDays: order.estimatedDeliveryDays || null,
+      estimatedDeliveryDate: order.estimatedDeliveryDate || null,
+    }
+    : null);
+
+  return <section className="payment-confirmation">
+    <span className="payment-confirmation-icon"><Check size={26} /></span>
+    <h3>Payment Successfully Received!</h3>
+    <p className="payment-confirmation-message">Thank you for your order. Your order has been placed successfully.</p>
+    <div className="payment-confirmation-id"><span>Order ID</span><strong>{order.id}</strong></div>
+    <div className="payment-confirmation-details">
+      <div><span>Payment status</span><strong>Paid</strong></div>
+      <div><span>Order status</span><strong>Order Placed Successfully</strong></div>
+      <div><span>Total amount paid</span><strong>{moneyExact(order.total)}</strong></div>
+      <div><span>Courier partner</span><strong>{order.courierName || "To be confirmed"}</strong></div>
+      <div><span>Estimated delivery</span><strong>{estimate}</strong></div>
+      <div className="payment-confirmation-address"><span>Delivery address</span><strong>{address || "Address on order"}</strong></div>
+    </div>
+    <div className="payment-confirmation-items">
+      <strong>Items in your order</strong>
+      {order.items.map((item, index) => <div key={`${item.productId}-${item.size || ""}-${index}`}>
+        <span>{item.name} · {item.size || "Standard"} × {item.quantity}</span>
+        <strong>{moneyExact(item.price * item.quantity)}</strong>
+      </div>)}
+      {order.subtotal !== undefined && <div><span>Product subtotal</span><strong>{moneyExact(order.subtotal)}</strong></div>}
+      <div><span>Delivery charges</span><strong>{(order.deliveryFee || 0) === 0 ? "Complimentary" : moneyExact(order.deliveryFee || 0)}</strong></div>
+      {(order.gstAmount || 0) > 0 && <div><span>GST</span><strong>{moneyExact(order.gstAmount || 0)}</strong></div>}
+      {(order.discountAmount || 0) > 0 && <div><span>Discount</span><strong>−{moneyExact(order.discountAmount || 0)}</strong></div>}
+    </div>
+    {order.notificationStatus?.shipment === "failed" &&
+      <p className="payment-shipment-note">Your order is confirmed. Shipment setup is being finalized and will not require another payment.</p>}
+    <button className="button button-dark full-button" type="button" onClick={onTrack}>
+      Track your order <ArrowRight size={15} />
+    </button>
+  </section>;
 }
 
 function ProductForm({ product, onSubmit, onCancel }: { product: Product | null; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {

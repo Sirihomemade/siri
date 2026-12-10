@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using ShmApi.Integrations.Razorpay;
@@ -64,6 +65,23 @@ public sealed class IntegrationGatewayTests
     }
 
     [Fact]
+    public async Task ShiprocketGatewayRejectsMissingLoginBearerToken()
+    {
+        var service = new ShiprocketGatewayService(
+            new TestHttpClientFactory(),
+            new TestOptionsMonitor<ShiprocketOptions>(new ShiprocketOptions
+            {
+                Email = "api@example.com",
+                Password = "test-password"
+            }));
+
+        var exception = await Assert.ThrowsAsync<ShiprocketApiException>(
+            () => service.GetTokenAsync(CancellationToken.None));
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, exception.StatusCode);
+    }
+
+    [Fact]
     public async Task ShiprocketGatewayRejectsExternalHostsInRoutes()
     {
         var service = new ShiprocketGatewayService(
@@ -90,7 +108,8 @@ public sealed class IntegrationGatewayTests
             new TestOptionsMonitor<ShiprocketOptions>(new ShiprocketOptions
             {
                 Email = "api@example.com",
-                Password = "test-password"
+                Password = "test-password",
+                LoginBearerToken = "pre-login-token"
             }));
 
         await service.GetTokenAsync(CancellationToken.None);
@@ -105,6 +124,10 @@ public sealed class IntegrationGatewayTests
         Assert.Equal(
             "https://apiv2.shiprocket.in/v1/external/auth/login",
             handler.Requests[0].RequestUri!.AbsoluteUri);
+        using var loginBody = JsonDocument.Parse(handler.Requests[0].Body!);
+        Assert.Equal("api@example.com", loginBody.RootElement.GetProperty("Email").GetString());
+        Assert.Equal("test-password", loginBody.RootElement.GetProperty("Password").GetString());
+        Assert.Equal("Bearer pre-login-token", handler.Requests[0].Authorization);
         Assert.Equal(
             "https://apiv2.shiprocket.in/v1/external/auth/logout",
             handler.Requests[1].RequestUri!.AbsoluteUri);
@@ -121,13 +144,16 @@ public sealed class IntegrationGatewayTests
             new TestOptionsMonitor<ShiprocketOptions>(new ShiprocketOptions
             {
                 Email = "api@example.com",
-                Password = "test-password"
+                Password = "test-password",
+                LoginBearerToken = "pre-login-token"
             }));
 
         using var ordersResponse = await service.SendAsync(
             HttpMethod.Get, "orders", "", null, CancellationToken.None);
         using var blockedPincodesResponse = await service.SendAsync(
             HttpMethod.Get, "block-pincodes/get", "", null, CancellationToken.None);
+        using var serviceabilityResponse = await service.SendAsync(
+            HttpMethod.Get, "courier/serviceability/", "?pickup_postcode=560015", null, CancellationToken.None);
 
         Assert.Equal(
             "https://apiv2.shiprocket.in/v1/external/orders",
@@ -135,6 +161,39 @@ public sealed class IntegrationGatewayTests
         Assert.Equal(
             "https://serviceability.shiprocket.in/v1/external/block-pincodes/get",
             handler.Requests[2].RequestUri!.AbsoluteUri);
+        Assert.Equal(
+            "https://apiv2.shiprocket.in/v1/external/courier/serviceability/?pickup_postcode=560015",
+            handler.Requests[3].RequestUri!.AbsoluteUri);
+        Assert.Equal(1, handler.Requests.Count(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/auth/login", StringComparison.Ordinal)));
+        Assert.Equal("Bearer test-token", handler.Requests[1].Authorization);
+        Assert.Equal("Bearer test-token", handler.Requests[2].Authorization);
+        Assert.Equal("Bearer test-token", handler.Requests[3].Authorization);
+    }
+
+    [Fact]
+    public async Task ShiprocketGatewayDoesNotDuplicateExternalPrefix()
+    {
+        var handler = new RecordingHttpMessageHandler();
+        var service = new ShiprocketGatewayService(
+            new RecordingHttpClientFactory(handler),
+            new TestOptionsMonitor<ShiprocketOptions>(new ShiprocketOptions
+            {
+                Email = "api@example.com",
+                Password = "test-password",
+                LoginBearerToken = "pre-login-token"
+            }));
+
+        using var response = await service.SendAsync(
+            HttpMethod.Get,
+            "v1/external/v1/external/orders",
+            string.Empty,
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(
+            "https://apiv2.shiprocket.in/v1/external/orders",
+            handler.Requests[1].RequestUri!.AbsoluteUri);
     }
 
     [Fact]
@@ -184,14 +243,18 @@ public sealed class IntegrationGatewayTests
     {
         public List<RecordedRequest> Requests { get; } = new();
 
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            var body = request.Content is null
+                ? null
+                : await request.Content.ReadAsStringAsync(cancellationToken);
             Requests.Add(new RecordedRequest(
                 request.RequestUri,
                 request.Content?.Headers.ContentType?.MediaType,
-                request.Headers.Authorization?.ToString()));
+                request.Headers.Authorization?.ToString(),
+                body));
 
             var isLogin = request.RequestUri?.AbsolutePath.EndsWith(
                 "/auth/login", StringComparison.Ordinal) == true;
@@ -204,11 +267,15 @@ public sealed class IntegrationGatewayTests
                     new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
             }
 
-            return Task.FromResult(response);
+            return response;
         }
     }
 
-    private sealed record RecordedRequest(Uri? RequestUri, string? ContentType, string? Authorization);
+    private sealed record RecordedRequest(
+        Uri? RequestUri,
+        string? ContentType,
+        string? Authorization,
+        string? Body);
 
     private sealed class TestOptionsMonitor<TOptions>(TOptions value) : IOptionsMonitor<TOptions>
         where TOptions : class

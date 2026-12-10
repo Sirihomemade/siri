@@ -41,13 +41,54 @@ public class Order
     public string? ShiprocketShipmentId { get; set; }
     public string? ShiprocketChannelOrderId { get; set; }
     public string? ShiprocketStatus { get; set; }
+    public int? ShiprocketCourierCompanyId { get; set; }
     public bool PickupRequested { get; set; }
     public string? ManifestUrl { get; set; }
     public string? AwbCode { get; set; }
     public string? TrackingUrl { get; set; }
     public string? CourierName { get; set; }
+    public string? EstimatedDeliveryDays { get; set; }
+    public DateTimeOffset? EstimatedDeliveryDate { get; set; }
+    public DateTime? DeliveredAtUtc { get; set; }
     public List<TrackingEvent> TrackingHistory { get; set; } = new();
+    public OrderReturnRequest? ReturnRequest { get; set; }
     public NotificationStatus? NotificationStatus { get; set; }
+}
+
+public class OrderReturnRequest
+{
+    public string Status { get; set; } = "Requested";
+    public string Reason { get; set; } = string.Empty;
+    public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
+    public string? Resolution { get; set; }
+    public string? RejectionReason { get; set; }
+    public DateTime? ReviewedAtUtc { get; set; }
+    public string? ShiprocketOrderId { get; set; }
+    public string? ShiprocketShipmentId { get; set; }
+    public string? ShiprocketStatus { get; set; }
+    public int? CourierCompanyId { get; set; }
+    public string? AwbCode { get; set; }
+    public string? CourierName { get; set; }
+    public string? TrackingUrl { get; set; }
+    public bool PickupRequested { get; set; }
+    public List<TrackingEvent> TrackingHistory { get; set; } = new();
+    public string? RefundId { get; set; }
+    public string? RefundStatus { get; set; }
+    public ExchangeShipment? ReplacementShipment { get; set; }
+}
+
+public class ExchangeShipment
+{
+    public string? ShiprocketOrderId { get; set; }
+    public string? ShiprocketShipmentId { get; set; }
+    public string? ShiprocketStatus { get; set; }
+    public int? CourierCompanyId { get; set; }
+    public string? AwbCode { get; set; }
+    public string? CourierName { get; set; }
+    public string? TrackingUrl { get; set; }
+    public bool PickupRequested { get; set; }
+    public DateTime? DeliveredAtUtc { get; set; }
+    public List<TrackingEvent> TrackingHistory { get; set; } = new();
 }
 
 public class ShippingDetails

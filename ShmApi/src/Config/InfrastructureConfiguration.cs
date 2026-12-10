@@ -94,6 +94,8 @@ public static class InfrastructureConfiguration
         services.AddScoped<IApiAuditService, DualApiAuditService>();
         services.AddScoped<ShmApi.Services.IShiprocketService, LegacyShiprocketServiceAdapter>();
         services.AddScoped<ShmApi.Services.IShiprocketAuditService, LegacyShiprocketAuditServiceAdapter>();
+        services.AddScoped<ShmApi.Services.Shipping.ICheckoutShippingService, ShmApi.Services.Shipping.ShiprocketCheckoutShippingService>();
+        services.AddScoped<ShmApi.Services.Shipping.IShiprocketOrderWorkflowService, ShmApi.Services.Shipping.ShiprocketOrderWorkflowService>();
         services.AddScoped<ShmApi.Services.IRazorpayService, ShmApi.Services.RazorpayService>();
         services.AddSingleton<ShmApi.Services.IStorageService, ShmApi.Services.JsonStorageService>();
         services.AddSingleton<IPasswordResetEmailSender, SmtpPasswordResetEmailSender>();

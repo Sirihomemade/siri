@@ -137,6 +137,9 @@ there rather than storing them in `appsettings.Development.json`:
 
 ```powershell
 dotnet user-secrets init --project ShmApi.csproj
+dotnet user-secrets set "Authentication:Google:Enabled" "true" --project ShmApi.csproj
+dotnet user-secrets set "Authentication:Google:ClientId" "<client-id>" --project ShmApi.csproj
+dotnet user-secrets set "Authentication:Google:ClientSecret" "<client-secret>" --project ShmApi.csproj
 dotnet user-secrets set "Shiprocket:Email" "<rotated-email>" --project ShmApi.csproj
 dotnet user-secrets set "Shiprocket:Password" "<rotated-password>" --project ShmApi.csproj
 dotnet user-secrets set "Razorpay:KeyId" "<rotated-key-id>" --project ShmApi.csproj

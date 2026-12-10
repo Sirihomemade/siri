@@ -1,31 +1,73 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace ShmApi.Dtos;
 
 public class CheckoutRequest
 {
+    [Required]
     public ShippingDetailsDto Shipping { get; set; } = new();
+
+    [Required, MinLength(1), MaxLength(50)]
     public List<CheckoutItemDto> Items { get; set; } = new();
+
+    [MaxLength(32)]
     public string? CouponCode { get; set; }
+
+    [Range(1, int.MaxValue)]
+    public int? ExpectedShippingCourierCompanyId { get; set; }
+
+    [Range(typeof(decimal), "0", "99999999")]
+    public decimal? ExpectedShippingAmount { get; set; }
+
+    [Range(typeof(decimal), "0", "99999999")]
+    public decimal? ExpectedDeliveryFee { get; set; }
 }
 
 public class CheckoutItemDto
 {
+    [Required, StringLength(100)]
     public string ProductId { get; set; } = string.Empty;
+
+    [Required, StringLength(10)]
     public string Size { get; set; } = "250g";
+
+    [Range(1, 99)]
     public int Quantity { get; set; }
 }
 
 public class ShippingDetailsDto
 {
+    [Required, StringLength(80)]
     public string FirstName { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
     public string LastName { get; set; } = string.Empty;
+
+    [Required, EmailAddress, StringLength(254)]
     public string Email { get; set; } = string.Empty;
+
+    [Required, Phone, StringLength(24)]
     public string Phone { get; set; } = string.Empty;
+
+    [Required, StringLength(200)]
     public string Address1 { get; set; } = string.Empty;
+
+    [StringLength(200)]
     public string Address2 { get; set; } = string.Empty;
+
+    [StringLength(120)]
     public string Landmark { get; set; } = string.Empty;
+
+    [Required, StringLength(100)]
     public string City { get; set; } = string.Empty;
+
+    [Required, StringLength(100)]
     public string State { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
     public string Country { get; set; } = string.Empty;
+
+    [Required, StringLength(12, MinimumLength = 3)]
     public string Pincode { get; set; } = string.Empty;
 }
 
@@ -78,7 +120,16 @@ public class CheckoutQuoteResponse
     public List<CheckoutQuoteItemDto> Items { get; set; } = new();
     public List<CouponOfferDto> Coupons { get; set; } = new();
     public CheckoutPricingDto Pricing { get; set; } = new();
+    public CheckoutShippingOptionDto? ShippingOption { get; set; }
 }
+
+/// <summary>Backend-selected courier option available for a checkout destination.</summary>
+public sealed record CheckoutShippingOptionDto(
+    string CourierName,
+    int CourierCompanyId,
+    decimal Amount,
+    string? EstimatedDeliveryDays,
+    DateTimeOffset? EstimatedDeliveryDate = null);
 
 public class PaymentVerifyRequest
 {
