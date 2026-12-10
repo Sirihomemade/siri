@@ -25,8 +25,8 @@ ShmApi/
 
 ## Run
 
-Install the .NET 10 SDK, set `ConnectionStrings__DefaultConnection` to an Azure
-SQL connection string, then run:
+Install the .NET 10 SDK and configure local Oracle credentials as described in
+[Configuration](#configuration), then run:
 
 ```powershell
 dotnet restore ShmApi.sln
@@ -34,9 +34,9 @@ dotnet test ShmApi.sln -p:IncludeTests=true
 dotnet run --project ShmApi.csproj
 ```
 
-The Development profile defaults to SQL Server so the API and Swagger can start
-without Oracle credentials. Configure `ConnectionStrings__DefaultConnection`
-before using product endpoints that need the database.
+Development uses Oracle, matching the local Oracle database. Production uses
+Azure SQL; configure its connection string in Azure App Service. Product
+endpoints use the database provider selected for the current environment.
 
 OpenAPI JSON is available at `/openapi/v1.json`. The API includes `GET
 /api/health`, product list/read/create routes, and a Google sign-in flow at
@@ -160,12 +160,12 @@ dotnet user-secrets set "Database:Provider" "SqlServer" --project ShmApi.csproj
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<sql-server-connection-string>" --project ShmApi.csproj
 ```
 
-`appsettings.Staging.json` and `appsettings.Production.json` are empty
-environment-specific overlays; provide deployment values through App Service
-configuration or another secret provider. Set `Database:Provider` to `Oracle`
-or `SqlServer` to choose the provider for `ShmApiDbContext` (the base
-`appsettings.json` selects Oracle; Development overrides this with SQL Server.
-Oracle requires host, port, username,
+`appsettings.Development.json` selects Oracle for local development, while
+`appsettings.Production.json` selects SQL Server for Azure SQL. The base
+`appsettings.json` also selects Oracle. Supply database credentials through
+user secrets locally and App Service configuration in production. Set
+`Database:Provider` to `Oracle` or `SqlServer` to choose the provider for
+`ShmApiDbContext`. Oracle requires host, port, username,
 password, and exactly one of service name or SID. SQL Server uses
 `ConnectionStrings:DefaultConnection`. Integration audit metadata is written
 to both backends using the Oracle settings and SQL Server audit connection

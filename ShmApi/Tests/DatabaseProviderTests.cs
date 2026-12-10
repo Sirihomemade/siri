@@ -9,6 +9,20 @@ namespace ShmApi.Tests;
 
 public sealed class DatabaseProviderTests
 {
+    [Theory]
+    [InlineData("Development", "Oracle")]
+    [InlineData("Production", "SqlServer")]
+    public void AppSettings_SelectExpectedDatabaseProvider(string environment, string expectedProvider)
+    {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("appsettings.json")
+            .AddJsonFile($"appsettings.{environment}.json")
+            .Build();
+
+        Assert.Equal(expectedProvider, configuration["Database:Provider"]);
+    }
+
     [Fact]
     public void AddShmInfrastructure_UsesConfiguredOracleProvider()
     {
