@@ -195,7 +195,7 @@ ShmApi does not consume the supplied Node, Vite, Resend, or OpenAI settings.
 | Razorpay API credentials | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` (or `Razorpay__KeyId`, `Razorpay__KeySecret`) |
 | Razorpay access token | `RAZORPAY_ACCESS_TOKEN` (optional alternative to API key credentials) |
 | Razorpay OAuth credentials | `RAZORPAY_OAUTH_CLIENT_ID`, `RAZORPAY_OAUTH_CLIENT_SECRET` (or `Razorpay__OAuthClientId`, `Razorpay__OAuthClientSecret`) |
-| Shiprocket credentials | `SHIPROCKET_EMAIL`, `SHIPROCKET_PASSWORD` (or `Shiprocket__Email`, `Shiprocket__Password`) |
+| Shiprocket credentials | `SHIPROCKET_EMAIL`, `SHIPROCKET_PASSWORD`, `SHIPROCKET_LOGIN_BEARER_TOKEN` (or `Shiprocket__Email`, `Shiprocket__Password`, `Shiprocket__LoginBearerToken`) |
 
 Google OAuth must be enabled and supplied with a client ID and secret before
 startup; the callback URL is `/signin-google`. Add administrator Google account

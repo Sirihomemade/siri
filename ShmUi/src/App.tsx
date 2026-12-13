@@ -242,9 +242,9 @@ const isOverlayRoute = (pathname: string) =>
   pathname === "/account" || pathname === "/checkout" ||
   pathname === "/crm/login" || pathname.startsWith("/product/");
 
-function BrandLogo({ variant = "dark", className = "" }: { variant?: "dark" | "light"; className?: string }) {
+function BrandLogo({ variant = "dark", className = "", markSrc = "/siris-home-mades-mark.png" }: { variant?: "dark" | "light"; className?: string; markSrc?: string }) {
   return <span className={`brand-logo brand-${variant} ${className}`}>
-    <img className="brand-mark" src="/siris-home-mades-mark.png" alt="" />
+    <img className="brand-mark" src={markSrc} alt="" />
     <span className="brand-wording"><strong>Siri’s</strong><small>Home Mades</small></span>
   </span>;
 }
@@ -1876,7 +1876,7 @@ function StoreHeader({ cart, subtotal, cartCount, favoriteCount, cartFlying, use
       <button onClick={onStory}><BookOpen size={18} />About Us</button>
       <button onClick={onContact}><Mail size={18} />Contact Us</button>
     </nav>
-    <button className="wordmark" onClick={onHome} aria-label="Siri’s Home Mades home"><BrandLogo variant="dark" className="store-brand-logo" /></button>
+    <button className="wordmark" onClick={onHome} aria-label="Siri’s Home Mades home"><BrandLogo variant="dark" className="store-brand-logo" markSrc="/siris-home-mades-logo.png" /></button>
     <button className="header-search-inline" onClick={onSearch} aria-label="Search products"><Search size={17} /><span>Find something lovely...</span></button>
     <div className="header-side header-actions">
       <button className="account-button" aria-label="My account" onClick={onAccount}><UserRound size={20} /><span className="account-label">{user ? user.name.split(" ")[0] : "Account"}</span><ChevronDown size={14} /></button>

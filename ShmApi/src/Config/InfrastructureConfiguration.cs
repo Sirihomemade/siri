@@ -70,6 +70,9 @@ public static class InfrastructureConfiguration
         {
             options.Email = FirstConfigured(options.Email, configuration["SHIPROCKET_EMAIL"]);
             options.Password = FirstConfigured(options.Password, configuration["SHIPROCKET_PASSWORD"]);
+            options.LoginBearerToken = FirstConfigured(
+                options.LoginBearerToken,
+                configuration["SHIPROCKET_LOGIN_BEARER_TOKEN"]);
         });
 
         services.AddHttpClient(nameof(RazorpayGatewayService), client =>
