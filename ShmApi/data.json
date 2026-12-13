@@ -222,7 +222,21 @@
       "Badge": ""
     }
   ],
-  "Customers": [],
+  "Customers": [
+    {
+      "Id": "a-82bf2b365fab4509",
+      "Name": "SIriHome Admin",
+      "Username": "sireeshasrinivas",
+      "Email": "homefoodssiris@gmail.com",
+      "Phone": null,
+      "Address": null,
+      "PasswordHash": "1fd800cf4bf77d4643fdeb51c8207c28:af09398e2b0baaf7bed27db1ddbbdd14ce526a7b63aa93a909ed5277c08f11a7793e7a713fd5633e6f8f862611bf6970fbcec13fc21f235f3fef2b5bac261a70",
+      "PasswordResetTokenHash": null,
+      "PasswordResetExpiresAt": null,
+      "Role": "admin",
+      "CreatedAt": "2026-12-13T06:27:53.2748451Z"
+    }
+  ],
   "Orders": [],
   "Payments": [],
   "CheckoutPricing": {
@@ -278,8 +292,8 @@
     "CustomerReturnsEnabled": false,
     "ReturnWindowDays": 7,
     "PickupPincode": "560015",
-    "PackageLengthCm": 0,
-    "PackageBreadthCm": 0,
-    "PackageHeightCm": 0
+    "PackageLengthCm": 7.5,
+    "PackageBreadthCm": 7.5,
+    "PackageHeightCm": 15
   }
 }
