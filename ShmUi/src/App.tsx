@@ -65,7 +65,7 @@ type CheckoutQuote = {
 };
 type User = Customer;
 type CartLine = { product: Product; size: PackSize; quantity: number };
-type Page = "shop" | "cart" | "wishlist" | "tracking" | "dashboard" | "products" | "orders" | "customers" | "announcement" | "footer" | "shipping";
+type Page = "shop" | "story" | "contact" | "cart" | "wishlist" | "tracking" | "dashboard" | "products" | "orders" | "customers" | "announcement" | "footer" | "shipping";
 type Modal = "account" | "checkout" | "payment-confirmation" | "product" | "add-to-bag" | "contact" | null;
 type CartFlight = { image: string; left: number; top: number; width: number; height: number; deltaX: number; deltaY: number };
 type CartFlightStyle = CSSProperties & { "--fly-x": string; "--fly-y": string };
@@ -221,7 +221,8 @@ function resolveAppRoute(pathname: string): AppRoute {
   }
   const productMatch = path.match(/^\/product\/([^/]+)$/);
   if (productMatch) return { page: "shop", section: "collection", productSlug: productMatch[1] };
-  if (path === "/story") return { page: "shop", section: "story" };
+  if (path === "/story") return { page: "story" };
+  if (path === "/contact") return { page: "contact" };
   if (path === "/track-order") return { page: "tracking" };
   if (path === "/wishlist") return { page: "wishlist" };
   if (path === "/account") return { page: "shop", modal: "account" };
@@ -711,12 +712,17 @@ function App() {
   };
 
   useEffect(() => {
+    const previousScrollRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
     if (window.location.pathname === "/" && pathname === "/home") {
       window.history.replaceState({ appRoute: true }, "", "/home");
     }
     const handlePopState = () => setPathname(window.location.pathname);
     window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      window.history.scrollRestoration = previousScrollRestoration;
+    };
   }, []);
   useEffect(() => {
     setMobileNavOpen(false);
@@ -827,9 +833,9 @@ function App() {
   };
   const openContact = () => {
     setMobileNavOpen(false);
-    setModal("contact");
+    navigateTo("/contact");
   };
-  const openAccount = () => navigateTo(page === "shop" || page === "cart" || page === "wishlist" || page === "tracking" ? "/account" : "/crm/login");
+  const openAccount = () => navigateTo(page === "shop" || page === "story" || page === "contact" || page === "cart" || page === "wishlist" || page === "tracking" ? "/account" : "/crm/login");
   const openCart = () => navigateTo("/cart");
   const openWishlist = () => navigateTo("/wishlist");
   const openCheckout = () => {
@@ -1392,7 +1398,7 @@ function App() {
 
   return (
     <>
-      {page === "shop" || page === "cart" || page === "wishlist" || page === "tracking" ? (
+      {page === "shop" || page === "story" || page === "contact" || page === "cart" || page === "wishlist" || page === "tracking" ? (
         <div className="storefront-topbar">
           {announcement.enabled && <AnnouncementBar config={announcement} />}
           <StoreHeader cart={cart} subtotal={subtotal} cartCount={cartCount} favoriteCount={favorites.length} cartFlying={Boolean(cartFlight)} user={user} products={products} loading={loading} categories={categories.filter((item) => item !== "All")} onMenu={() => setMobileNavOpen(true)} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onProduct={(product) => navigateTo(`/product/${slugify(product.name)}`)} onStory={() => goToSection("story")} onSearch={() => goToSection("collection", true)} onViewCart={openCart} onViewWishlist={openWishlist} onQuantity={changeQuantity} onCheckout={openCheckout} onAccount={openAccount} onContact={openContact} />
@@ -1437,6 +1443,25 @@ function App() {
             <div className="collection-footer"><span>Good things take time. Here are {products.length} to start with.</span><button className="text-button" onClick={() => { setQuery(""); goToCategory("All"); }}>See everything <ArrowRight size={15} /></button></div>
           </section>
 
+          <StoreFooter footerSettings={footerSettings} leftProduct={footerLeftProduct} rightProduct={footerRightProduct} onSubscribe={submitNewsletterRequest} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onStory={() => goToSection("story")} />
+        </main>
+      ) : page === "story" ? (
+        <main className="story-page">
+          <OurStoryPage
+            featuredProduct={heroProduct}
+            leftProduct={footerLeftProduct}
+            rightProduct={footerRightProduct}
+            onShop={() => goToSection("collection")}
+            onContact={openContact}
+          />
+          <StoreFooter footerSettings={footerSettings} leftProduct={footerLeftProduct} rightProduct={footerRightProduct} onSubscribe={submitNewsletterRequest} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onStory={() => goToSection("story")} />
+        </main>
+      ) : page === "contact" ? (
+        <main className="contact-page">
+          <ContactPage
+            onShop={() => goToSection("collection")}
+            onHome={() => goToSection("home")}
+          />
           <StoreFooter footerSettings={footerSettings} leftProduct={footerLeftProduct} rightProduct={footerRightProduct} onSubscribe={submitNewsletterRequest} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onStory={() => goToSection("story")} />
         </main>
       ) : page === "cart" ? (
@@ -1941,6 +1966,146 @@ function MobileNavigation({ categories, products, loading, onClose, onHome, onPr
       <p>Traditional sweets and pickles, made with care.</p>
     </nav>
   </div>;
+}
+
+function OurStoryPage({ featuredProduct, leftProduct, rightProduct, onShop, onContact }: {
+  featuredProduct: Product | null;
+  leftProduct: Product | null;
+  rightProduct: Product | null;
+  onShop: () => void;
+  onContact: () => void;
+}) {
+  const featuredImage = featuredProduct?.image || leftProduct?.image || rightProduct?.image || imageFallback;
+
+  return (
+    <div className="story-content">
+      <section className="story-hero">
+        <div className="story-hero-leaf story-hero-leaf-one" aria-hidden="true"><Leaf size={54} /></div>
+        <div className="story-hero-leaf story-hero-leaf-two" aria-hidden="true"><Leaf size={36} /></div>
+        <div className="story-hero-copy">
+          <span className="story-kicker"><Heart size={14} /> Our story</span>
+          <h1>Made at home.<br /><em>Shared with love.</em></h1>
+          <p>At Siri’s Home Mades, every recipe begins with familiar flavours, patient hands and the warmth of an Indian kitchen.</p>
+          <button className="story-primary-button" onClick={onShop}>Explore our flavours <ArrowRight size={16} /></button>
+        </div>
+        <div className="story-hero-media">
+          <div className="story-hero-ring" />
+          <img src={featuredImage} alt="Traditional treats made with care" />
+          <span className="story-handmade-note"><Heart size={13} /> Small-batch & handmade</span>
+        </div>
+      </section>
+
+      <section className="story-intro">
+        <div className="story-section-label"><span>01</span><i /><strong>Our beginning</strong></div>
+        <div className="story-intro-grid">
+          <div>
+            <h2>A kitchen story,<br /><em>passed forward.</em></h2>
+          </div>
+          <div className="story-intro-copy">
+            <p>What started as treasured family recipes became a simple wish: to make honest, delicious sweets and pickles feel close to home, wherever they are enjoyed.</p>
+            <p>We prepare in considered batches, choose ingredients with care and keep the character of homemade food at the heart of every jar and box.</p>
+          </div>
+        </div>
+      </section>
+
+      <section className="story-values">
+        <article>
+          <span><Leaf size={22} /></span>
+          <small>01 · Ingredients</small>
+          <h3>Chosen with care</h3>
+          <p>Fresh ingredients and time-honoured recipes guide everything we make.</p>
+        </article>
+        <article>
+          <span><Heart size={22} /></span>
+          <small>02 · Craft</small>
+          <h3>Made in small batches</h3>
+          <p>Careful preparation keeps every sweet and pickle consistently homemade.</p>
+        </article>
+        <article>
+          <span><Users size={22} /></span>
+          <small>03 · Together</small>
+          <h3>Made for sharing</h3>
+          <p>Our favourites are meant for festivals, conversations and everyday joy.</p>
+        </article>
+      </section>
+
+      <section className="story-process">
+        <div className="story-process-heading">
+          <span className="eyebrow"><span className="eyebrow-line" /> FROM OUR HOME TO YOURS</span>
+          <h2>How every order <em>comes together.</em></h2>
+        </div>
+        <div className="story-process-track">
+          <article><span>01</span><div><h3>We prepare</h3><p>Each batch is made with patience and care.</p></div></article>
+          <article><span>02</span><div><h3>We pack</h3><p>Freshness is protected in thoughtful packaging.</p></div></article>
+          <article><span>03</span><div><h3>We deliver</h3><p>Your favourites begin their journey to your door.</p></div></article>
+        </div>
+      </section>
+
+      <section className="story-cta">
+        <div className="story-cta-copy">
+          <span><Sparkles size={14} /> Taste the tradition</span>
+          <h2>Good food feels like home.</h2>
+          <p>Come find a familiar favourite or discover a new one.</p>
+        </div>
+        <div className="story-cta-actions">
+          <button className="story-primary-button" onClick={onShop}>Shop the collection <ArrowRight size={16} /></button>
+          <button className="story-secondary-button" onClick={onContact}><Mail size={15} /> Talk to us</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ContactPage({ onShop, onHome }: { onShop: () => void; onHome: () => void }) {
+  const submitContact = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!PUBLIC_SUPPORT_EMAIL) return;
+    const form = new FormData(event.currentTarget);
+    const firstName = String(form.get("firstName") || "").trim();
+    const phone = String(form.get("phone") || "").trim();
+    const email = String(form.get("email") || "").trim();
+    const message = String(form.get("message") || "").trim();
+    const subject = encodeURIComponent(`Website enquiry from ${firstName}`);
+    const body = encodeURIComponent(`Name: ${firstName}\nEmail: ${email}\nPhone: ${phone}\n\n${message}`);
+    window.location.href = `mailto:${PUBLIC_SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
+  };
+
+  return (
+    <div className="contact-content">
+      <section className="contact-hero">
+        <span className="contact-kicker"><MessageCircle size={15} /> Contact us</span>
+        <h1>Let’s stay <em>connected.</em></h1>
+        <p>Have a question, a special request or an order to discuss? Our team would love to hear from you.</p>
+      </section>
+      <section className="contact-layout">
+        <div className="contact-details-panel">
+          <div className="contact-details-heading">
+            <span><Mail size={18} /></span>
+            <div><small>Reach us directly</small><h2>We’re here to help.</h2></div>
+          </div>
+          <div className="contact-detail-list">
+            {PUBLIC_SUPPORT_EMAIL && <a href={`mailto:${PUBLIC_SUPPORT_EMAIL}`}><span><Mail size={18} /></span><div><small>Email</small><strong>{PUBLIC_SUPPORT_EMAIL}</strong></div><ArrowUpRight size={15} /></a>}
+            {PUBLIC_WHATSAPP_NUMBER && <a href={whatsAppLink(PUBLIC_WHATSAPP_NUMBER, "Hello, I need help with an order.")} target="_blank" rel="noreferrer"><span><MessageCircle size={18} /></span><div><small>WhatsApp</small><strong>Message our team</strong></div><ArrowUpRight size={15} /></a>}
+            <div className="contact-address"><span><MapPin size={18} /></span><div><small>Visit or write to us</small><strong>7th Cross Road Kammagondahalli,<br />Jalahalli West, Bengaluru 560015</strong></div></div>
+          </div>
+          <button className="contact-shop-link" onClick={onShop}>Browse the collection <ArrowRight size={15} /></button>
+        </div>
+        <form className="contact-form" onSubmit={submitContact}>
+          <span className="contact-form-kicker">Send a message</span>
+          <h2>How can we help?</h2>
+          <div className="contact-form-row">
+            <label>First name<input name="firstName" required placeholder="Your name" /></label>
+            <label>Phone number<input name="phone" type="tel" placeholder="+91" /></label>
+          </div>
+          <label>Email address<input name="email" type="email" required placeholder="you@example.com" /></label>
+          <label>Message<textarea name="message" required rows={5} placeholder="Tell us what you need..." /></label>
+          <button className="story-primary-button" type="submit" disabled={!PUBLIC_SUPPORT_EMAIL}>Send email <Send size={15} /></button>
+          {!PUBLIC_SUPPORT_EMAIL && <p className="contact-form-note">Email support is not configured yet.</p>}
+        </form>
+      </section>
+      <button className="contact-back-home" onClick={onHome}><ChevronLeft size={15} /> Back to home</button>
+    </div>
+  );
 }
 
 function FooterSocialIcon({ platform }: { platform: string }) {
