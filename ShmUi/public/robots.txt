@@ -8,4 +8,4 @@ Disallow: /crm/
 Disallow: /track-order
 Disallow: /wishlist
 
-Sitemap: https://sirihomemades.com/sitemap.xml
+Sitemap: https://sirihomemade.com/sitemap.xml

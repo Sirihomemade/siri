@@ -44,7 +44,10 @@ OpenAPI JSON is available at `/openapi/v1.json`. The API includes `GET
 available). Product routes require a configured SQL database; product creation requires
 a JWT obtained after Google OAuth is configured.
 
-Swagger UI is available at `/swagger`, with its document at
+With the local `http` launch profile, open Swagger UI at
+`http://localhost:5156/swagger/index.html`; the `https` profile uses
+`https://localhost:7064/swagger/index.html`. In Azure, append
+`/swagger/index.html` to the App Service URL. The document is at
 `/swagger/v1/swagger.json`. Use the **Authorize** button to provide an
 administrator JWT for protected operations; the existing `/openapi/v1.json`
 endpoint remains available.

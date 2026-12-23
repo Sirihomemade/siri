@@ -47,6 +47,7 @@ builder.Host.UseSerilog((context, services, configuration) =>
         .WriteTo.Console());
 
 builder.Services.AddApplicationInsightsTelemetry();
+builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddOpenApi();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -65,13 +66,22 @@ builder.Services.AddSwaggerGen(options =>
     ]);
     options.CustomOperationIds(description =>
     {
-        var controller = (description.ActionDescriptor.RouteValues.TryGetValue("controller", out var name)
-            ? name
-            : null) ?? "Api";
-        var action = (description.ActionDescriptor.RouteValues.TryGetValue("action", out var actionName)
-            ? actionName
-            : null) ?? "Operation";
+        var hasController = description.ActionDescriptor.RouteValues.TryGetValue("controller", out var controllerName)
+            && !string.IsNullOrWhiteSpace(controllerName);
+        var hasAction = description.ActionDescriptor.RouteValues.TryGetValue("action", out var actionName)
+            && !string.IsNullOrWhiteSpace(actionName);
         var method = description.HttpMethod ?? "HTTP";
+        if (!hasController && !hasAction)
+        {
+            var route = System.Text.RegularExpressions.Regex.Replace(
+                description.RelativePath ?? "Api",
+                "[^A-Za-z0-9]+",
+                "_").Trim('_');
+            return $"{method}_{route}";
+        }
+
+        var controller = hasController ? controllerName! : "Api";
+        var action = hasAction ? actionName! : "Operation";
         if (controller.StartsWith("Shm", StringComparison.Ordinal))
         {
             controller = controller["Shm".Length..];

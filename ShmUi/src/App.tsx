@@ -10,6 +10,7 @@ import { allCountries } from "country-region-data";
 import { getDistricts, getStates } from "india-location-kit";
 import "./phone-flags.scss";
 import { apiUrl, request } from "./api-client";
+import { updateSeoMetadata } from "./seo";
 
 type Product = {
   id: string; name: string; category: string; price: number; price500: number; compareAt: number | null;
@@ -743,6 +744,9 @@ function App() {
       window.history.scrollRestoration = previousScrollRestoration;
     };
   }, []);
+  useEffect(() => {
+    updateSeoMetadata(pathname);
+  }, [pathname]);
   useEffect(() => {
     setMobileNavOpen(false);
     if (route.productSlug) {

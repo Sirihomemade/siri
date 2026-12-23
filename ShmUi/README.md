@@ -15,9 +15,15 @@ Vite listens on port 5173 and proxies `/api` to the API configured by `VITE_API_
 
 ## SEO and analytics
 
-The public assets include `robots.txt` and `sitemap.xml`. After deploying the
-site, verify the domain in Google Search Console using a DNS TXT record, then
-submit `https://sirihomemades.com/sitemap.xml` under **Sitemaps**.
+The public assets include `robots.txt`, `sitemap.xml`, and the Google Search
+Console HTML verification file `googled3867cc10979f07c.html`. Deploy the site,
+confirm `https://sirihomemade.com/googled3867cc10979f07c.html` is reachable,
+then click **Verify** in Search Console. Submit the sitemap after confirming
+its URL entries use the `sirihomemade.com` domain. Storefront pages set
+page-specific titles, descriptions, canonical URLs, social sharing metadata,
+and Organization/Website structured data. Indexing and search appearance are
+controlled by search engines; use Search Console's URL Inspection tool to
+request a crawl after verification.
 
 Microsoft Clarity uses the Siri Home Mades project ID in the Azure deployment.
 You can override it with the GitHub Actions repository variable

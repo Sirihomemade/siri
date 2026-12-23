@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://sirihomemades.com/</loc>
+    <loc>https://sirihomemade.com/</loc>
   </url>
   <url>
-    <loc>https://sirihomemades.com/products</loc>
+    <loc>https://sirihomemade.com/home</loc>
   </url>
   <url>
-    <loc>https://sirihomemades.com/story</loc>
+    <loc>https://sirihomemade.com/products</loc>
   </url>
   <url>
-    <loc>https://sirihomemades.com/contact</loc>
+    <loc>https://sirihomemade.com/story</loc>
+  </url>
+  <url>
+    <loc>https://sirihomemade.com/contact</loc>
   </url>
 </urlset>
