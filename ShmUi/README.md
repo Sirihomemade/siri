@@ -13,11 +13,24 @@ npm run dev
 
 Vite listens on port 5173 and proxies `/api` to the API configured by `VITE_API_PROXY_TARGET`. The default is `http://localhost:5156`.
 
+## SEO and analytics
+
+The public assets include `robots.txt` and `sitemap.xml`. After deploying the
+site, verify the domain in Google Search Console using a DNS TXT record, then
+submit `https://sirihomemades.com/sitemap.xml` under **Sitemaps**.
+
+Microsoft Clarity uses the Siri Home Mades project ID in the Azure deployment.
+You can override it with the GitHub Actions repository variable
+`VITE_CLARITY_PROJECT_ID`. For a local production build, set the same variable
+in `ShmUi/.env.production`. The project ID is public configuration, not a
+secret.
+
 ## Build and deploy
 
 ```powershell
 Set-Location ShmUi
 $env:VITE_API_BASE_URL = "https://your-api.example/api"
+$env:VITE_CLARITY_PROJECT_ID = "your-clarity-project-id"
 npm install
 npm run build
 ```

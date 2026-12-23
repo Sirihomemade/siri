@@ -67,7 +67,7 @@ type User = Customer;
 type CartLine = { product: Product; size: PackSize; quantity: number };
 type Page = "shop" | "story" | "contact" | "cart" | "wishlist" | "tracking" | "dashboard" | "products" | "orders" | "customers" | "announcement" | "footer" | "shipping";
 type Modal = "account" | "checkout" | "payment-confirmation" | "product" | "add-to-bag" | "contact" | null;
-type CartFlight = { image: string; left: number; top: number; width: number; height: number; deltaX: number; deltaY: number };
+type CartFlight = { image: string; destination: "cart" | "wishlist"; left: number; top: number; width: number; height: number; deltaX: number; deltaY: number };
 type CartFlightStyle = CSSProperties & { "--fly-x": string; "--fly-y": string };
 
 function formatCheckoutDeliveryEstimate(option: CheckoutQuote["shippingOption"]): string {
@@ -370,6 +370,7 @@ function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname === "/" ? "/home" : window.location.pathname);
   const route = useMemo(() => resolveAppRoute(pathname), [pathname]);
   const page = route.page;
+  const isStorefrontPage = page === "shop" || page === "story" || page === "contact" || page === "cart" || page === "wishlist" || page === "tracking";
   const previousRoutePathRef = useRef(pathname);
   const isReloadNavigationRef = useRef(
     (window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload",
@@ -427,7 +428,6 @@ function App() {
     } catch { return []; }
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [footerVisible, setFooterVisible] = useState(false);
   const [modal, setModal] = useState<Modal>(route.modal || null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -614,15 +614,6 @@ function App() {
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
-  useEffect(() => {
-    if (page !== "shop") { setFooterVisible(false); return; }
-    const footer = document.getElementById("store-footer");
-    if (!footer) return;
-    const observer = new IntersectionObserver(([entry]) => setFooterVisible(entry.isIntersecting), { threshold: 0.05 });
-    observer.observe(footer);
-    return () => observer.disconnect();
-  }, [page]);
-
   const categories = useMemo(() => ["All", ...new Set([...PRODUCT_CATEGORIES, ...products.map((product) => product.category)])], [products]);
   const availableImageProducts = useMemo(() => {
     const available = products.filter((product) => product.stock > 0 && Boolean(product.image?.trim()));
@@ -653,6 +644,27 @@ function App() {
     if (sortOrder === "name") return first.name.localeCompare(second.name);
     return 0;
   }), [products, category, query, availabilityFilter, priceFilter, sortOrder]);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || typeof IntersectionObserver === "undefined") return;
+    const revealTargets = document.querySelectorAll<HTMLElement>(
+      ".storefront > section, .story-content > section, .contact-content > *, .contact-layout > *, .cart-page-shell > nav, .cart-page-shell > header, .cart-page-layout > *, .wishlist-product, .tracking-card, .admin-page-heading, .stat-grid > *, .dashboard-grid > *, .admin-card",
+    );
+    const observer = new IntersectionObserver((entries, currentObserver) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("motion-visible");
+        currentObserver.unobserve(entry.target);
+      });
+    }, { threshold: 0.08 });
+    revealTargets.forEach((target) => {
+      target.classList.add("motion-reveal");
+      observer.observe(target);
+    });
+    return () => {
+      observer.disconnect();
+      revealTargets.forEach((target) => target.classList.remove("motion-reveal", "motion-visible"));
+    };
+  }, [pathname, products.length, orders.length, customers.length]);
   const cartCount = cart.reduce((total, line) => total + line.quantity, 0);
   const subtotal = cart.reduce((total, line) => total + packPrice(line.product, line.size) * line.quantity, 0);
   const wishlistProducts = useMemo(
@@ -702,6 +714,13 @@ function App() {
     }
     setPathname(path);
     setMobileNavOpen(false);
+  };
+  const scrollToSection = (section: string, behavior: ScrollBehavior) => {
+    if (section === "home") {
+      window.scrollTo({ top: 0, left: 0, behavior });
+      return;
+    }
+    document.getElementById(section)?.scrollIntoView({ behavior, block: "start" });
   };
   const closeRouteModal = () => {
     if (window.history.state?.appOverlayRoute) {
@@ -758,7 +777,7 @@ function App() {
     if (route.section) {
       const section = route.section;
       const timer = window.setTimeout(() => {
-        document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        scrollToSection(section, "smooth");
       }, 0);
       return () => window.clearTimeout(timer);
     }
@@ -776,7 +795,7 @@ function App() {
     setSelectedQuantity(1);
     navigateTo(`/product/${slugify(product.name)}`);
   };
-  const addToCart = (product: Product, size: PackSize, quantity: number, closeAfterAdd = true) => {
+  const addToCart = (product: Product, size: PackSize, quantity: number, closeAfterAdd = true, flightSource?: HTMLElement) => {
     const inCart = cart.filter((line) => line.product.id === product.id).reduce((total, line) => total + line.quantity, 0);
     const acceptedQuantity = Math.min(quantity, Math.max(0, product.stock - inCart));
     if (!acceptedQuantity) { notify("There isn’t enough stock left for another pack."); return; }
@@ -787,12 +806,22 @@ function App() {
         : [...current, { product, size, quantity: acceptedQuantity }];
     });
     const bag = document.querySelector(".bag-button");
-    if (addSource && bag instanceof HTMLElement) {
+    const source = flightSource
+      ? flightSource.closest(".wishlist-product")?.querySelector(".wishlist-product-image-wrap") || flightSource
+      : addSource ? null : null;
+    const flightRect = flightSource && source instanceof HTMLElement ? source.getBoundingClientRect()
+      : addSource ? { left: addSource.left, top: addSource.top, width: addSource.width, height: addSource.height } : null;
+    if (flightRect && bag instanceof HTMLElement) {
       const rect = bag.getBoundingClientRect();
       setCartFlight({
-        image: product.image || imageFallback, ...addSource,
-        deltaX: rect.left + rect.width / 2 - (addSource.left + addSource.width / 2),
-        deltaY: rect.top + rect.height / 2 - (addSource.top + addSource.height / 2),
+        image: product.image || imageFallback,
+        destination: "cart",
+        left: flightRect.left,
+        top: flightRect.top,
+        width: flightRect.width,
+        height: flightRect.height,
+        deltaX: rect.left + rect.width / 2 - (flightRect.left + flightRect.width / 2),
+        deltaY: rect.top + rect.height / 2 - (flightRect.top + flightRect.height / 2),
       });
     }
     setModal(null);
@@ -818,7 +847,11 @@ function App() {
     const path = section === "home" ? "/home" : section === "story" ? "/story" : "/products";
     navigateTo(path);
     window.setTimeout(() => {
-      document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (section === "story") {
+        window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+      } else {
+        scrollToSection(section, "smooth");
+      }
       if (focusSearch) document.getElementById("product-search")?.focus({ preventScroll: true });
     }, wait);
   };
@@ -1304,8 +1337,27 @@ function App() {
     finally { setCheckoutBusy(false); }
   };
 
-  const toggleFavorite = (productId: string) => {
+  const toggleFavorite = (productId: string, flightSource?: HTMLElement) => {
     const removing = favorites.includes(productId);
+    if (!removing && flightSource) {
+      const source = flightSource.closest(".product-card")?.querySelector(".product-image");
+      const target = document.querySelector(".header-favorites");
+      if (source instanceof HTMLElement && target instanceof HTMLElement) {
+        const sourceRect = source.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const product = products.find((item) => item.id === productId);
+        setCartFlight({
+          image: product?.image || imageFallback,
+          destination: "wishlist",
+          left: sourceRect.left,
+          top: sourceRect.top,
+          width: sourceRect.width,
+          height: sourceRect.height,
+          deltaX: targetRect.left + targetRect.width / 2 - (sourceRect.left + sourceRect.width / 2),
+          deltaY: targetRect.top + targetRect.height / 2 - (sourceRect.top + sourceRect.height / 2),
+        });
+      }
+    }
     setFavorites((current) =>
       removing ? current.filter((id) => id !== productId) : [...current, productId],
     );
@@ -1401,7 +1453,7 @@ function App() {
       {page === "shop" || page === "story" || page === "contact" || page === "cart" || page === "wishlist" || page === "tracking" ? (
         <div className="storefront-topbar">
           {announcement.enabled && <AnnouncementBar config={announcement} />}
-          <StoreHeader cart={cart} subtotal={subtotal} cartCount={cartCount} favoriteCount={favorites.length} cartFlying={Boolean(cartFlight)} user={user} products={products} loading={loading} categories={categories.filter((item) => item !== "All")} onMenu={() => setMobileNavOpen(true)} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onProduct={(product) => navigateTo(`/product/${slugify(product.name)}`)} onStory={() => goToSection("story")} onSearch={() => goToSection("collection", true)} onViewCart={openCart} onViewWishlist={openWishlist} onQuantity={changeQuantity} onCheckout={openCheckout} onAccount={openAccount} onContact={openContact} />
+          <StoreHeader cart={cart} subtotal={subtotal} cartCount={cartCount} favoriteCount={favorites.length} cartFlying={cartFlight?.destination === "cart"} user={user} products={products} loading={loading} categories={categories.filter((item) => item !== "All")} onMenu={() => setMobileNavOpen(true)} onHome={() => goToSection("home")} onProducts={() => goToSection("collection")} onProduct={(product) => navigateTo(`/product/${slugify(product.name)}`)} onStory={() => goToSection("story")} onSearch={() => goToSection("collection", true)} onViewCart={openCart} onViewWishlist={openWishlist} onQuantity={changeQuantity} onCheckout={openCheckout} onAccount={openAccount} onContact={openContact} />
         </div>
       ) : (
         <AdminHeader onStore={() => openAdmin("shop")} user={user} onAccount={openAccount} />
@@ -1413,9 +1465,9 @@ function App() {
           <section className="collection section-wrap" id="collection">
             <div className="section-heading">
               <div className="collection-tools">
-                <div className="search-field"><Search size={16} /><input id="product-search" aria-label="Search products" placeholder="Find something lovely" value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>Enter</kbd></div>
+                <div className="search-field"><Search size={16} /><input id="product-search" aria-label="Search products" title="Search products" placeholder="Find something lovely" value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>Enter</kbd></div>
                 <div className="collection-filter-anchor" ref={filterAnchorRef}>
-                  <button type="button" className={`filter-button ${filtersActive ? "is-active" : ""}`} aria-label={filtersActive ? "Product filters applied" : "Product filters"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "catalog-filter-panel" : undefined} onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={17} /></button>
+                  <button type="button" className={`filter-button ${filtersActive ? "is-active" : ""}`} aria-label={filtersActive ? "Product filters applied" : "Product filters"} title={filtersActive ? "Product filters applied" : "Product filters"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "catalog-filter-panel" : undefined} onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={17} /></button>
                   {filtersOpen && <div className="collection-filter-panel" id="catalog-filter-panel" role="region" aria-label="Product filters">
                     <div className="collection-filter-heading"><strong>Refine products</strong><span>{visibleProducts.length} results</span></div>
                     <div className="collection-filter-grid">
@@ -1431,12 +1483,11 @@ function App() {
             </div>
             <div className="category-row">
               {categories.map((item) => <button key={item} className={`category-chip ${category === item ? "active" : ""}`} onClick={() => goToCategory(item)}>{item}</button>)}
-              <span className="product-count">{visibleProducts.length} pieces</span>
-              <label className="sort-link"><span>Sort:</span><select aria-label="Sort products" value={sortOrder} onChange={(event) => setSortOrder(event.currentTarget.value as typeof sortOrder)}><option value="featured">Featured</option><option value="price-low">Price: Low to high</option><option value="price-high">Price: High to low</option><option value="name">Name: A to Z</option></select><ChevronDown size={14} aria-hidden="true" /></label>
+              <label className="sort-link"><span>Sort:</span><select aria-label="Sort products" value={sortOrder} onChange={(event) => setSortOrder(event.currentTarget.value as typeof sortOrder)}><option value="featured">Featured</option><option value="price-low">Price: Low to high</option><option value="price-high">Price: High to low</option><option value="name">Name: A to Z</option></select></label>
             </div>
             {loading ? <div className="loading-state"><div className="spinner" /> Gathering the good stuff...</div> : (
               <div className="product-grid">
-                {visibleProducts.map((product, index) => <ProductCard key={product.id} product={product} index={index} favorite={favorites.includes(product.id)} onFavorite={() => toggleFavorite(product.id)} onAdd={(source) => openProductOptions(product, source)} onOpen={(source) => openProductOptions(product, source)} />)}
+                {visibleProducts.map((product, index) => <ProductCard key={product.id} product={product} index={index} favorite={favorites.includes(product.id)} onFavorite={(source) => toggleFavorite(product.id, source)} onAdd={(source) => openProductOptions(product, source)} onOpen={(source) => openProductOptions(product, source)} />)}
                 {!visibleProducts.length && <div className="empty-products">Nothing found just yet. Try another search.</div>}
               </div>
             )}
@@ -1484,7 +1535,10 @@ function App() {
         <WishlistPage
           products={wishlistProducts}
           loading={loading}
-          onAdd={(product, size) => addToCart(product, size, 1, false)}
+          onAdd={(product, size, source) => {
+            addToCart(product, size, 1, false, source);
+            setFavorites((current) => current.filter((id) => id !== product.id));
+          }}
           onRemove={toggleFavorite}
           onProducts={() => goToSection("collection")}
           onHome={() => goToSection("home")}
@@ -1534,11 +1588,11 @@ function App() {
       {modal === "account" && <ModalShell className="account-modal" title={user ? `Hello, ${user.name.split(" ")[0]}.` : page !== "shop" && page !== "tracking" ? "CRM sign in." : "Come on in."} onClose={closeRouteModal}><AccountForm user={user} onSubmit={accountSubmit} onUpdateUsername={updateAdminUsername} onLogout={logout} notify={notify} defaultMode={page === "shop" ? "signup" : "login"} crmMode={page !== "shop" && page !== "tracking"} /></ModalShell>}
       {modal === "product" && <ModalShell title={editingProduct ? "Make it yours." : "A new good thing."} onClose={() => { setModal(null); setEditingProduct(null); }} wide><ProductForm product={editingProduct} onSubmit={saveProduct} onCancel={() => { setModal(null); setEditingProduct(null); }} /></ModalShell>}
       {modal === "add-to-bag" && selectedProduct && <ModalShell title={selectedProduct.name} onClose={closeRouteModal}><ProductOptions product={selectedProduct} size={selectedSize} quantity={selectedQuantity} available={Math.max(0, selectedProduct.stock - cart.filter((line) => line.product.id === selectedProduct.id).reduce((total, line) => total + line.quantity, 0))} onSizeChange={setSelectedSize} onQuantityChange={setSelectedQuantity} onAdd={() => addToCart(selectedProduct, selectedSize, selectedQuantity)} /></ModalShell>}
-      {cartFlight && <div className="bag-flight" aria-hidden="true" onAnimationEnd={() => setCartFlight(null)} style={{ left: cartFlight.left, top: cartFlight.top, width: cartFlight.width, height: cartFlight.height, "--fly-x": `${cartFlight.deltaX}px`, "--fly-y": `${cartFlight.deltaY}px` } as CartFlightStyle}><img src={cartFlight.image} alt="" /></div>}
+      {cartFlight && <div className={`${cartFlight.destination === "wishlist" ? "wishlist-flight" : "bag-flight"}`} aria-hidden="true" onAnimationEnd={() => setCartFlight(null)} style={{ left: cartFlight.left, top: cartFlight.top, width: cartFlight.width, height: cartFlight.height, "--fly-x": `${cartFlight.deltaX}px`, "--fly-y": `${cartFlight.deltaY}px` } as CartFlightStyle}><img src={cartFlight.image} alt="" /></div>}
       {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}</div>}
-      {page === "shop" && !footerVisible && <button className="floating-track" onClick={() => openTracking()}><Package size={16} /> Track an order</button>}
+      {isStorefrontPage && <button type="button" className="floating-track" aria-label="Track an order" data-tooltip="Track an order" onClick={() => openTracking()}><Package size={21} /></button>}
       {page === "tracking" && <div className="tracking-content"><button className="back-store" onClick={() => openAdmin("shop")}><ChevronLeft size={15} /> Back to the store</button><div className="tracking-card"><span className="eyebrow"><span className="eyebrow-line" /> GOOD THINGS ARE ON THEIR WAY</span><h2>Track your <em>order.</em></h2><p>Sign in to see your orders, or use your confirmation email and order number, Shiprocket ID, or AWB to look up a guest order.</p><form className="tracking-form" onSubmit={trackOrders}><input required type="email" placeholder="you@example.com" value={user?.email || orderSearch} onChange={(event) => setOrderSearch(event.target.value)} disabled={Boolean(user)} /><input required={!user} placeholder="Order number, Shiprocket ID, or AWB" value={orderIdSearch} onChange={(event) => setOrderIdSearch(event.target.value)} /><button className="button button-dark">Find my order <ArrowRight size={15} /></button></form>{orderResults && <OrderList orders={orderResults} compact returnPolicy={returnPolicy} onRequestReturn={createReturnRequest} returnPendingId={returnPendingId} onRefreshTracking={refreshTracking} trackingPendingId={trackingPendingId} onRefreshReturnTracking={refreshReturnTracking} returnTrackingPendingId={returnTrackingPendingId} onRefreshExchangeTracking={refreshExchangeTracking} exchangeTrackingPendingId={exchangeTrackingPendingId} />}</div></div>}
-      {(page === "shop" || page === "cart" || page === "tracking") && !footerVisible && <SupportChat user={user} />}
+      {isStorefrontPage && <SupportChat user={user} />}
     </>
   );
 }
@@ -1619,7 +1673,7 @@ function FooterSettingsManager({ settings, onSave }: { settings: StorefrontFoote
             {["Facebook", "Instagram", "YouTube", "Pinterest", "WhatsApp", "TikTok", "Other"].map((platform) => <option key={platform} value={platform}>{platform}</option>)}
           </select></label>
           <label>Profile URL<input type="url" required pattern="https://.+" value={link.url} onChange={(event) => updateLink(link.id, { url: event.target.value })} placeholder="https://..." /></label>
-          <button type="button" className="announcement-remove" aria-label={`Remove ${link.platform} profile`} onClick={() => removeLink(link.id)}><X size={15} /></button>
+          <button type="button" className="announcement-remove" aria-label={`Remove ${link.platform} profile`} title={`Remove ${link.platform} profile`} onClick={() => removeLink(link.id)}><X size={15} /></button>
         </div>)}
         {!draft.socialLinks.length && <div className="quiet-empty"><Share2 size={18} /> Add a social profile link to show it in the footer.</div>}
       </div>
@@ -1736,7 +1790,7 @@ function AnnouncementManager({ config, onSave }: { config: AnnouncementConfig; o
             </div>
           </div>
           {item.image && <img className="announcement-item-image" src={item.image} alt="Announcement preview" />}
-          <button type="button" className="announcement-remove" aria-label="Remove announcement item" onClick={() => removeItem(item.id)}><X size={15} /></button>
+          <button type="button" className="announcement-remove" aria-label="Remove announcement item" title="Remove announcement item" onClick={() => removeItem(item.id)}><X size={15} /></button>
         </div>)}
         {!draft.items.length && <div className="quiet-empty"><Sparkles size={18} /> Add an announcement item to start.</div>}
       </div>
@@ -1760,7 +1814,7 @@ function MiniCartPanel({ id, cart, subtotal, onQuantity, onClose, onViewCart, on
   return <section className="mini-cart-panel" id={id} role="dialog" aria-label="Your shopping bag">
     <div className="mini-cart-heading">
       <div><span className="eyebrow"><span className="eyebrow-line" /> YOUR LITTLE BAG</span><strong>{itemCount} {itemCount === 1 ? "item" : "items"} in your bag</strong></div>
-      <button className="mini-cart-close" aria-label="Close shopping bag" onClick={onClose}><X size={16} /></button>
+      <button className="mini-cart-close" aria-label="Close shopping bag" title="Close shopping bag" onClick={onClose}><X size={16} /></button>
     </div>
     {cart.length ? <>
       <div className="mini-cart-items">
@@ -1771,14 +1825,14 @@ function MiniCartPanel({ id, cart, subtotal, onQuantity, onClose, onViewCart, on
             <strong>{product.name}</strong>
             <div className="mini-cart-item-bottom">
               <div className="quantity-control mini-cart-quantity">
-                <button aria-label={`Decrease ${product.name} quantity`} onClick={() => onQuantity(product.id, size, -1)}><Minus size={11} /></button>
+                <button aria-label={`Decrease ${product.name} quantity`} title={`Decrease ${product.name} quantity`} onClick={() => onQuantity(product.id, size, -1)}><Minus size={11} /></button>
                 <span>{quantity}</span>
-                <button aria-label={`Increase ${product.name} quantity`} onClick={() => onQuantity(product.id, size, 1)}><Plus size={11} /></button>
+                <button aria-label={`Increase ${product.name} quantity`} title={`Increase ${product.name} quantity`} onClick={() => onQuantity(product.id, size, 1)}><Plus size={11} /></button>
               </div>
               <b>{money(packPrice(product, size) * quantity)}</b>
             </div>
           </div>
-          <button className="mini-cart-remove" aria-label={`Remove ${product.name}`} onClick={() => onQuantity(product.id, size, -quantity)}><X size={13} /></button>
+          <button className="mini-cart-remove" aria-label={`Remove ${product.name}`} title={`Remove ${product.name}`} onClick={() => onQuantity(product.id, size, -quantity)}><X size={13} /></button>
         </article>)}
       </div>
       <div className="mini-cart-summary">
@@ -1869,7 +1923,7 @@ function StoreHeader({ cart, subtotal, cartCount, favoriteCount, cartFlying, use
     };
   }, [cartOpen]);
   return <header className="store-header">
-    <button className="mobile-menu" aria-label="Open shopping menu" onClick={onMenu}><Menu size={19} /><span>Menu</span></button>
+    <button className="mobile-menu" aria-label="Open shopping menu" title="Open shopping menu" onClick={onMenu}><Menu size={19} /><span>Menu</span></button>
     <nav className="header-side header-nav" aria-label="Main navigation">
       <button className="home-nav-link" onClick={onHome}><Home size={17} />Home</button>
       <div className="products-nav" onMouseLeave={closeProductsMenu} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProductsMenu(); }} onKeyDown={(event) => {
@@ -1901,17 +1955,17 @@ function StoreHeader({ cart, subtotal, cartCount, favoriteCount, cartFlying, use
       <button onClick={onStory}><BookOpen size={18} />About Us</button>
       <button onClick={onContact}><Mail size={18} />Contact Us</button>
     </nav>
-    <button className="wordmark" onClick={onHome} aria-label="Siri’s Home Mades home"><BrandLogo variant="dark" className="store-brand-logo" markSrc="/siris-home-mades-logo.png" /></button>
-    <button className="header-search-inline" onClick={onSearch} aria-label="Search products"><Search size={17} /><span>Find something lovely...</span></button>
+    <button className="wordmark" onClick={onHome} aria-label="Siri’s Home Mades home" title="Go to home"><BrandLogo variant="dark" className="store-brand-logo" markSrc="/siris-home-mades-logo.png" /></button>
+    <button className="header-search-inline" onClick={onSearch} aria-label="Search products" title="Search products"><Search size={17} /><span>Find something lovely...</span></button>
     <div className="header-side header-actions">
-      <button className="account-button" aria-label="My account" onClick={onAccount}><UserRound size={20} /><span className="account-label">{user ? user.name.split(" ")[0] : "Account"}</span><ChevronDown size={14} /></button>
+      <button className="account-button" aria-label="My account" title="My account" onClick={onAccount}><UserRound size={20} /><span className="account-label">{user ? user.name.split(" ")[0] : "Account"}</span><ChevronDown size={14} /></button>
       <button type="button" className="header-favorites" aria-label={`View wishlist, ${favoriteCount} ${favoriteCount === 1 ? "item" : "items"}`} title="View wishlist" onClick={onViewWishlist}>
         <Heart size={20} aria-hidden="true" />
         <span className="header-favorites-count" aria-hidden="true">{favoriteCount}</span>
       </button>
       <span className="header-action-divider" aria-hidden="true" />
       <div className="cart-popover-anchor" ref={cartAnchorRef}>
-        <button className={`bag-button ${cartFlying ? "bag-pulse" : ""}`} aria-label={`Shopping bag, ${cartCount} items`} aria-expanded={cartOpen} aria-controls="header-cart-panel" aria-haspopup="dialog" onClick={() => setCartOpen((open) => !open)}><ShoppingBag size={21} /><span className="bag-count">{cartCount}</span><span className="bag-label">My Cart</span><ChevronDown size={14} /></button>
+        <button className={`bag-button ${cartFlying ? "bag-pulse" : ""}`} aria-label={`Shopping bag, ${cartCount} items`} title={`Shopping bag, ${cartCount} items`} aria-expanded={cartOpen} aria-controls="header-cart-panel" aria-haspopup="dialog" onClick={() => setCartOpen((open) => !open)}><ShoppingBag size={21} /><span className="bag-count">{cartCount}</span><span className="bag-label">My Cart</span><ChevronDown size={14} /></button>
         {cartOpen && <MiniCartPanel id="header-cart-panel" cart={cart} subtotal={subtotal} onQuantity={onQuantity} onClose={() => setCartOpen(false)} onViewCart={() => { setCartOpen(false); onViewCart(); }} onCheckout={() => { setCartOpen(false); onCheckout(); }} onProducts={() => { setCartOpen(false); onProducts(); }} />}
       </div>
     </div>
@@ -1919,7 +1973,7 @@ function StoreHeader({ cart, subtotal, cartCount, favoriteCount, cartFlying, use
 }
 
 function AdminHeader({ onStore, user, onAccount }: { onStore: () => void; user: User | null; onAccount: () => void }) {
-  return <header className="admin-topbar"><button className="admin-logo" onClick={onStore}><BrandLogo className="admin-brand-logo" /><span className="studio-badge">CRM</span></button><div className="admin-top-actions"><span className="live-status"><span /> Store is live</span><button className="icon-button" aria-label="Help"><CircleHelp size={18} /></button><button className="avatar-button" onClick={onAccount}>{user?.name?.slice(0, 1).toUpperCase() || "A"}</button></div></header>;
+  return <header className="admin-topbar"><button className="admin-logo" onClick={onStore} title="Open storefront"><BrandLogo className="admin-brand-logo" /><span className="studio-badge">CRM</span></button><div className="admin-top-actions"><span className="live-status"><span /> Store is live</span><button className="icon-button" aria-label="Help" title="Help"><CircleHelp size={18} /></button><button className="avatar-button" onClick={onAccount} title="Account settings">{user?.name?.slice(0, 1).toUpperCase() || "A"}</button></div></header>;
 }
 
 function MobileNavigation({ categories, products, loading, onClose, onHome, onProducts, onCategory, onProduct, onStory, onSearch, onTrack, onAccount, onContact }: { categories: string[]; products: Product[]; loading: boolean; onClose: () => void; onHome: () => void; onProducts: () => void; onCategory: (category: string) => void; onProduct: (product: Product) => void; onStory: () => void; onSearch: () => void; onTrack: () => void; onAccount: () => void; onContact: () => void }) {
@@ -1944,7 +1998,7 @@ function MobileNavigation({ categories, products, loading, onClose, onHome, onPr
       else if (categoriesOpen) { setCategoriesOpen(false); productsToggleRef.current?.focus(); }
       else onClose();
     }}>
-      <div className="mobile-nav-top"><span className="wordmark"><BrandLogo className="mobile-brand-logo" /></span><button className="close-button" onClick={onClose} aria-label="Close menu"><X size={19} /></button></div>
+      <div className="mobile-nav-top"><span className="wordmark"><BrandLogo className="mobile-brand-logo" /></span><button className="close-button" onClick={onClose} aria-label="Close menu" title="Close menu"><X size={19} /></button></div>
       <span className="mobile-nav-eyebrow">TRADITIONAL FOODS · MADE WITH CARE</span>
       <button onClick={onHome}><span>01</span> Home <ArrowRight size={16} /></button>
       <button ref={productsToggleRef} aria-expanded={categoriesOpen} aria-controls="mobile-products-menu" onClick={toggleCategories}><span>02</span> Products <ChevronDown className={categoriesOpen ? "rotated" : ""} size={16} /></button>
@@ -2005,6 +2059,19 @@ function OurStoryPage({ featuredProduct, leftProduct, rightProduct, onShop, onCo
             <p>What started as treasured family recipes became a simple wish: to make honest, delicious sweets and pickles feel close to home, wherever they are enjoyed.</p>
             <p>We prepare in considered batches, choose ingredients with care and keep the character of homemade food at the heart of every jar and box.</p>
           </div>
+        </div>
+      </section>
+
+      <section className="story-feature" aria-labelledby="story-feature-title">
+        <div className="story-feature-image">
+          <img src={leftProduct?.image || featuredImage} alt="A homemade favourite from Siri’s kitchen" />
+          <span><Heart size={14} fill="currentColor" /> A favourite from our family table</span>
+        </div>
+        <div className="story-feature-copy">
+          <div className="story-section-label"><span>02</span><i /><strong>The story that stayed</strong></div>
+          <blockquote id="story-feature-title">“The best recipes were never written down. They were remembered by heart.”</blockquote>
+          <p>Our story began with preparing a little extra for loved ones—one tray of sweets, one jar of pickle, and the quiet joy of sending them home with a full heart.</p>
+          <p>That feeling still guides Siri’s Home Mades today. Each batch is made slowly, packed thoughtfully, and shared with the same care as food passed across a family table.</p>
         </div>
       </section>
 
@@ -2148,7 +2215,7 @@ function StoreFooter({ footerSettings, leftProduct, rightProduct, onSubscribe, o
     <footer className="store-footer" id="store-footer">
       <div className="footer-main-grid">
         <section className="footer-brand-block">
-          <button className="footer-brand-home" onClick={onHome} aria-label="Siri’s Home Mades home"><BrandLogo variant="light" className="footer-brand-logo" /></button>
+          <button className="footer-brand-home" onClick={onHome} aria-label="Siri’s Home Mades home" title="Go to home"><BrandLogo variant="light" className="footer-brand-logo" /></button>
         </section>
         <nav className="footer-link-column" aria-label="Quick links">
           <h2><Home size={24} /> Quick Links</h2>
@@ -2162,7 +2229,7 @@ function StoreFooter({ footerSettings, leftProduct, rightProduct, onSubscribe, o
           <form className="footer-signup-form" onSubmit={onSubscribe}>
             <div className="footer-signup-field">
               <Mail size={25} aria-hidden="true" />
-              <input type="tel" name="mobileNumber" required placeholder="Enter your mobile number" aria-label="Mobile number for updates" />
+              <input type="tel" name="mobileNumber" required placeholder="Enter your mobile number" aria-label="Mobile number for updates" title="Enter your mobile number" />
               <button type="submit" disabled={!newsletterRecipient}>Subscribe <ArrowRight size={17} /></button>
             </div>
           </form>
@@ -2190,7 +2257,7 @@ function StoreFooter({ footerSettings, leftProduct, rightProduct, onSubscribe, o
   </>;
 }
 
-function ProductCard({ product, index, favorite, onFavorite, onAdd, onOpen }: { product: Product; index: number; favorite: boolean; onFavorite: () => void; onAdd: (source: HTMLElement) => void; onOpen: (source: HTMLElement) => void }) {
+function ProductCard({ product, index, favorite, onFavorite, onAdd, onOpen }: { product: Product; index: number; favorite: boolean; onFavorite: (source: HTMLElement) => void; onAdd: (source: HTMLElement) => void; onOpen: (source: HTMLElement) => void }) {
   return <article className="product-card" style={{ animationDelay: `${index * 70}ms` }}>
     <div className="product-visual">
       <button type="button" className="product-image" onClick={(event) => onOpen(event.currentTarget)} aria-label={`Choose a pack size for ${product.name}`}>
@@ -2198,7 +2265,7 @@ function ProductCard({ product, index, favorite, onFavorite, onAdd, onOpen }: { 
         {product.badge && <span className="product-badge">{product.badge}</span>}
         <span className="quick-add"><Plus size={15} /> Choose pack size</span>
       </button>
-      <button type="button" className={`wishlist ${favorite ? "is-favorite" : ""}`} aria-label={favorite ? `Remove ${product.name} from favorites` : `Add ${product.name} to favorites`} aria-pressed={favorite} onClick={onFavorite}>
+      <button type="button" className={`wishlist ${favorite ? "is-favorite" : ""}`} aria-label={favorite ? `Remove ${product.name} from favorites` : `Add ${product.name} to favorites`} title={favorite ? `Remove ${product.name} from favorites` : `Add ${product.name} to favorites`} aria-pressed={favorite} onClick={(event) => onFavorite(event.currentTarget)}>
         <Heart size={16} fill={favorite ? "currentColor" : "none"} />
       </button>
     </div>
@@ -2352,7 +2419,7 @@ function ProductManager({ products, onNew, onEdit, onDelete }: { products: Produ
   const visibleProducts = products.filter((product) =>
     `${product.name} ${product.category} ${product.id}`.toLowerCase().includes(normalizedSearch),
   );
-  return <section className="admin-card table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search products" placeholder="Search products..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button"><Filter size={14} /> Filter</button><span className="table-count">{visibleProducts.length} products</span></div><div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>STATUS</th><th>INVENTORY</th><th>PRICE (250G / 500G)</th><th>CATEGORY</th><th></th></tr></thead><tbody>{visibleProducts.map((product) => <tr key={product.id}><td><div className="table-product"><img src={product.image} alt="" /><span><strong>{product.name}</strong><small>{product.id}</small></span></div></td><td><span className="status-pill status-active"><i /> Active</span></td><td><span className={product.stock < 10 ? "stock-low" : ""}>{product.stock} in stock</span></td><td><strong>{money(product.price)} / {money(product.price500)}</strong>{product.compareAt && <del className="table-compare">{money(product.compareAt)}</del>}</td><td>{product.category}</td><td><div className="row-actions"><button onClick={() => onEdit(product)} aria-label={`Edit ${product.name}`}><Pencil size={15} /></button><button onClick={() => onDelete(product)} aria-label={`Remove ${product.name}`}><X size={16} /></button></div></td></tr>)}</tbody></table></div>{!visibleProducts.length && <div className="quiet-empty">{normalizedSearch ? "No products match your search." : "No products in your catalog yet."}</div>}<div className="table-footer"><span>Showing {visibleProducts.length} of {products.length} products</span><button onClick={onNew}>Add another product <Plus size={14} /></button></div></section>;
+  return <section className="admin-card table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search products" title="Search products" placeholder="Search products..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button" title="Filter products"><Filter size={14} /> Filter</button><span className="table-count">{visibleProducts.length} products</span></div><div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>STATUS</th><th>INVENTORY</th><th>PRICE (250G / 500G)</th><th>CATEGORY</th><th></th></tr></thead><tbody>{visibleProducts.map((product) => <tr key={product.id}><td><div className="table-product"><img src={product.image} alt="" /><span><strong>{product.name}</strong><small>{product.id}</small></span></div></td><td><span className="status-pill status-active"><i /> Active</span></td><td><span className={product.stock < 10 ? "stock-low" : ""}>{product.stock} in stock</span></td><td><strong>{money(product.price)} / {money(product.price500)}</strong>{product.compareAt && <del className="table-compare">{money(product.compareAt)}</del>}</td><td>{product.category}</td><td><div className="row-actions"><button onClick={() => onEdit(product)} aria-label={`Edit ${product.name}`} title={`Edit ${product.name}`}><Pencil size={15} /></button><button onClick={() => onDelete(product)} aria-label={`Remove ${product.name}`} title={`Remove ${product.name}`}><X size={16} /></button></div></td></tr>)}</tbody></table></div>{!visibleProducts.length && <div className="quiet-empty">{normalizedSearch ? "No products match your search." : "No products in your catalog yet."}</div>}<div className="table-footer"><span>Showing {visibleProducts.length} of {products.length} products</span><button onClick={onNew}>Add another product <Plus size={14} /></button></div></section>;
 }
 
 function OrderList({ orders, onUpdate, onShiprocket, shippingPendingId, onRefreshTracking, onAdminRefreshTracking, trackingPendingId, returnPolicy, onRequestReturn, returnPendingId, onRefreshReturnTracking, onAdminRefreshReturnTracking, returnTrackingPendingId, onRefreshExchangeTracking, onAdminRefreshExchangeTracking, exchangeTrackingPendingId, onReviewReturn, onIssueReturnRefund, onCreateExchangeShipment, returnReviewPendingId, compact = false }: { orders: Order[]; onUpdate?: (order: Order, status: string) => void; onShiprocket?: (order: Order) => void; shippingPendingId?: string | null; onRefreshTracking?: (order: Order) => void; onAdminRefreshTracking?: (order: Order) => void; trackingPendingId?: string | null; returnPolicy?: ReturnPolicy; onRequestReturn?: (order: Order, reason: string) => void; returnPendingId?: string | null; onRefreshReturnTracking?: (order: Order) => void; onAdminRefreshReturnTracking?: (order: Order) => void; returnTrackingPendingId?: string | null; onRefreshExchangeTracking?: (order: Order) => void; onAdminRefreshExchangeTracking?: (order: Order) => void; exchangeTrackingPendingId?: string | null; onReviewReturn?: (order: Order, decision: "approve" | "reject", resolution?: "Refund" | "Exchange", rejectionReason?: string) => void; onIssueReturnRefund?: (order: Order) => void; onCreateExchangeShipment?: (order: Order) => void; returnReviewPendingId?: string | null; compact?: boolean }) {
@@ -2431,7 +2498,7 @@ function OrderList({ orders, onUpdate, onShiprocket, shippingPendingId, onRefres
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(normalizedSearch)),
   );
-  return <section className="admin-card table-card order-table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search orders" placeholder="Search by order, customer, email, or tracking ID..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button"><Filter size={14} /> Filter</button><span className="table-count">{visibleOrders.length} orders</span></div><div className="table-scroll"><table><thead><tr><th>ORDER</th><th>DATE</th><th>CUSTOMER</th><th>ITEMS</th><th>STATUS</th><th>TOTAL</th><th>SHIPPING</th></tr></thead><tbody>{visibleOrders.map((order) => {
+  return <section className="admin-card table-card order-table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search orders" title="Search orders by order number, customer, email, or tracking ID" placeholder="Search by order, customer, email, or tracking ID..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button" title="Filter orders"><Filter size={14} /> Filter</button><span className="table-count">{visibleOrders.length} orders</span></div><div className="table-scroll"><table><thead><tr><th>ORDER</th><th>DATE</th><th>CUSTOMER</th><th>ITEMS</th><th>STATUS</th><th>TOTAL</th><th>SHIPPING</th></tr></thead><tbody>{visibleOrders.map((order) => {
     const customerMessage = [
       `Hello ${order.customer},`,
       `Shipping update for order ${order.id}: ${order.status}.`,
@@ -2482,11 +2549,11 @@ function CustomerList({ customers, orders }: { customers: Customer[]; orders: Or
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(normalizedSearch)),
   );
-  return <section className="admin-card table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search customers" placeholder="Search by customer name, email, or phone..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button"><Filter size={14} /> Filter</button><span className="table-count">{visibleCustomers.length} customers</span></div><div className="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>SPENT</th><th>PHONE</th><th>JOINED</th></tr></thead><tbody>{visibleCustomers.map((customer) => { const customerOrders = orders.filter((order) => order.email === customer.email); return <tr key={customer.id}><td><div className="customer-profile"><span>{customer.name.slice(0, 1).toUpperCase()}</span><div><strong>{customer.name}</strong><small>{customer.email}</small></div></div></td><td>{customerOrders.length}</td><td><strong>{money(customerOrders.reduce((sum, order) => sum + order.total, 0))}</strong></td><td>{customer.phone || "—"}</td><td>{customer.createdAt ? new Date(customer.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "—"}</td></tr>; })}</tbody></table></div>{!visibleCustomers.length && <div className="quiet-empty"><Users size={20} />{normalizedSearch ? "No customers match your search." : "Customer accounts will appear here when they sign up."}</div>}<div className="table-footer"><span>Showing {visibleCustomers.length} of {customers.length} customer accounts</span><span>Updated just now <Check size={13} /></span></div></section>;
+  return <section className="admin-card table-card"><div className="table-toolbar"><div className="admin-search"><Search size={15} /><input aria-label="Search customers" title="Search customers by name, email, or phone" placeholder="Search by customer name, email, or phone..." value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></div><button className="outline-button" title="Filter customers"><Filter size={14} /> Filter</button><span className="table-count">{visibleCustomers.length} customers</span></div><div className="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>SPENT</th><th>PHONE</th><th>JOINED</th></tr></thead><tbody>{visibleCustomers.map((customer) => { const customerOrders = orders.filter((order) => order.email === customer.email); return <tr key={customer.id}><td><div className="customer-profile"><span>{customer.name.slice(0, 1).toUpperCase()}</span><div><strong>{customer.name}</strong><small>{customer.email}</small></div></div></td><td>{customerOrders.length}</td><td><strong>{money(customerOrders.reduce((sum, order) => sum + order.total, 0))}</strong></td><td>{customer.phone || "—"}</td><td>{customer.createdAt ? new Date(customer.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "—"}</td></tr>; })}</tbody></table></div>{!visibleCustomers.length && <div className="quiet-empty"><Users size={20} />{normalizedSearch ? "No customers match your search." : "Customer accounts will appear here when they sign up."}</div>}<div className="table-footer"><span>Showing {visibleCustomers.length} of {customers.length} customer accounts</span><span>Updated just now <Check size={13} /></span></div></section>;
 }
 
 function ProductOptions({ product, size, quantity, available, onSizeChange, onQuantityChange, onAdd }: { product: Product; size: PackSize; quantity: number; available: number; onSizeChange: (size: PackSize) => void; onQuantityChange: (quantity: number) => void; onAdd: () => void }) {
-  return <div className="product-options"><p>Choose your pack size and how many you’d like.</p><div className="pack-choice-grid">{(["250g", "500g"] as const).map((pack) => <button key={pack} className={`pack-choice ${size === pack ? "selected" : ""}`} aria-pressed={size === pack} onClick={() => onSizeChange(pack)}><span>{pack}</span><strong>{money(packPrice(product, pack))}</strong><small>{pack === "250g" ? "A little to try" : "A bigger share"}</small></button>)}</div><div className="pack-quantity-row"><span><strong>Quantity</strong><small>{available} pack{available === 1 ? "" : "s"} available</small></span><div className="quantity-control"><button disabled={quantity <= 1} onClick={() => onQuantityChange(Math.max(1, quantity - 1))} aria-label="Decrease quantity"><Minus size={12} /></button><input aria-label="Quantity" type="number" min={1} max={Math.max(1, available)} value={quantity} onChange={(event) => onQuantityChange(Math.min(Math.max(1, Number(event.target.value) || 1), Math.max(1, available)))} /><button disabled={quantity >= available} onClick={() => onQuantityChange(Math.min(available, quantity + 1))} aria-label="Increase quantity"><Plus size={12} /></button></div></div><button className="button button-dark full-button" disabled={!available} onClick={onAdd}>{available ? `Add ${quantity} to bag · ${money(packPrice(product, size) * quantity)}` : "Out of stock"} <ShoppingBag size={15} /></button></div>;
+  return <div className="product-options"><p>Choose your pack size and how many you’d like.</p><div className="pack-choice-grid">{(["250g", "500g"] as const).map((pack) => <button key={pack} className={`pack-choice ${size === pack ? "selected" : ""}`} aria-pressed={size === pack} onClick={() => onSizeChange(pack)}><span>{pack}</span><strong>{money(packPrice(product, pack))}</strong><small>{pack === "250g" ? "A little to try" : "A bigger share"}</small></button>)}</div><div className="pack-quantity-row"><span><strong>Quantity</strong><small>{available} pack{available === 1 ? "" : "s"} available</small></span><div className="quantity-control"><button disabled={quantity <= 1} onClick={() => onQuantityChange(Math.max(1, quantity - 1))} aria-label="Decrease quantity" title="Decrease quantity"><Minus size={12} /></button><input aria-label="Quantity" title="Quantity" type="number" min={1} max={Math.max(1, available)} value={quantity} onChange={(event) => onQuantityChange(Math.min(Math.max(1, Number(event.target.value) || 1), Math.max(1, available)))} /><button disabled={quantity >= available} onClick={() => onQuantityChange(Math.min(available, quantity + 1))} aria-label="Increase quantity" title="Increase quantity"><Plus size={12} /></button></div></div><button className="button button-dark full-button" disabled={!available} onClick={onAdd}>{available ? `Add ${quantity} to bag · ${money(packPrice(product, size) * quantity)}` : "Out of stock"} <ShoppingBag size={15} /></button></div>;
 }
 
 function CartPage({ cart, subtotal, products, footerSettings, footerLeftProduct, footerRightProduct, onSubscribe, onQuantity, onCheckout, onAdd, onHome, onProducts, onStory }: {
@@ -2554,7 +2621,7 @@ function CartPage({ cart, subtotal, products, footerSettings, footerLeftProduct,
               <div className="cart-recommendation-grid">{recommendations.map((product) => <article className="cart-recommendation" key={product.id}>
                 <img src={product.image || imageFallback} alt={product.name} />
                 <div><small>{product.category}</small><strong>{product.name}</strong><span>From {money(product.price)}</span></div>
-                <button aria-label={`Add ${product.name} to bag`} onClick={() => onAdd(product)}><Plus size={17} /></button>
+                <button aria-label={`Add ${product.name} to bag`} title={`Add ${product.name} to bag`} onClick={() => onAdd(product)}><Plus size={17} /></button>
               </article>)}</div>
             </section>}
           </div>
@@ -2589,7 +2656,7 @@ function CartPage({ cart, subtotal, products, footerSettings, footerLeftProduct,
 function WishlistPage({ products, loading, onAdd, onRemove, onProducts, onHome, onStory, footerSettings, footerLeftProduct, footerRightProduct, onSubscribe }: {
   products: Product[];
   loading: boolean;
-  onAdd: (product: Product, size: PackSize) => void;
+  onAdd: (product: Product, size: PackSize, source: HTMLElement) => void;
   onRemove: (productId: string) => void;
   onProducts: () => void;
   onHome: () => void;
@@ -2619,7 +2686,7 @@ function WishlistPage({ products, loading, onAdd, onRemove, onProducts, onHome, 
               return <article className="wishlist-product" key={product.id}>
                 <div className="wishlist-product-image-wrap">
                   <img src={product.image || imageFallback} alt={product.name} />
-                  <button type="button" className="wishlist-remove" aria-label={`Remove ${product.name} from wishlist`} onClick={() => onRemove(product.id)}><Heart size={18} fill="currentColor" /></button>
+                  <button type="button" className="wishlist-remove" aria-label={`Remove ${product.name} from wishlist`} title={`Remove ${product.name} from wishlist`} onClick={() => onRemove(product.id)}><Heart size={18} fill="currentColor" /></button>
                 </div>
                 <div className="wishlist-product-info">
                   <span className="product-category">{product.category}</span>
@@ -2630,7 +2697,7 @@ function WishlistPage({ products, loading, onAdd, onRemove, onProducts, onHome, 
                       <option value="500g">500g · {money(product.price500)}</option>
                     </select>
                   </label>
-                  <button type="button" className="button button-dark full-button wishlist-add-button" disabled={product.stock <= 0} onClick={() => onAdd(product, size)}>
+                  <button type="button" className="button button-dark full-button wishlist-add-button" disabled={product.stock <= 0} onClick={(event) => onAdd(product, size, event.currentTarget)}>
                     {product.stock > 0 ? <>Add to cart · {money(packPrice(product, size))} <ShoppingBag size={15} /></> : "Out of stock"}
                   </button>
                 </div>
@@ -2652,7 +2719,7 @@ function WishlistPage({ products, loading, onAdd, onRemove, onProducts, onHome, 
 
 function ModalShell({ title, children, onClose, wide = false, className = "" }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; className?: string }) {
   const accountModal = className === "account-modal";
-  const closeButton = <button className="close-button" onClick={onClose} aria-label="Close dialog"><X size={19} /></button>;
+  const closeButton = <button className="close-button" onClick={onClose} aria-label="Close dialog" title="Close dialog"><X size={19} /></button>;
   return <div className="overlay modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className={`modal-card ${wide ? "wide" : ""} ${className}`}>
     {accountModal ? <>
       <aside className="account-welcome-panel">
@@ -2780,9 +2847,9 @@ function SupportChat({ user }: { user: User | null }) {
           {error && <p className="support-chat-error">{error}</p>}
         </div>
         <button className="support-chat-escalate" onClick={() => { setTicketMode(true); setError(""); }}>Still need help? Create a support ticket</button>
-        <form className="support-chat-input" onSubmit={sendQuestion}><input aria-label="Ask customer support" placeholder="Type your question…" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} /><button aria-label="Send question" disabled={pending || !question.trim()}><Send size={16} /></button></form>
+        <form className="support-chat-input" onSubmit={sendQuestion}><input aria-label="Ask customer support" title="Ask customer support" placeholder="Type your question…" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} /><button aria-label="Send question" title="Send question" disabled={pending || !question.trim()}><Send size={16} /></button></form>
       </>}
-    </section> : <button className="support-chat-toggle" onClick={() => setOpen(true)}><MessageCircle size={17} /> Chat with us</button>}
+    </section> : <button type="button" className="support-chat-toggle" aria-label="Chat with us" data-tooltip="Chat with us" onClick={() => setOpen(true)}><MessageCircle size={22} /></button>}
   </div>;
 }
 

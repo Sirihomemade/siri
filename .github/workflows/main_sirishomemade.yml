@@ -29,6 +29,8 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Install dependencies and build UI and API
+        env:
+          VITE_CLARITY_PROJECT_ID: ${{ vars.VITE_CLARITY_PROJECT_ID || 'zxatu9wjcl' }}
         run: |
           npm ci
           cd ShmUi
